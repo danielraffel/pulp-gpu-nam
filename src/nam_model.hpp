@@ -42,6 +42,7 @@
 // Activation default is "Tanh" => std::tanh (NAM's fast-tanh is an opt-in
 // approximation, off by default; this reference uses the exact std::tanh path).
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <cstddef>
@@ -52,6 +53,10 @@
 #include <vector>
 
 #include <choc/text/choc_JSON.h>
+
+#include "nam_limits.hpp"
+#include "nam_wavenet_block.hpp"
+#include "nam_wavenet_config.hpp"
 
 namespace pulp::examples::nam {
 
@@ -159,43 +164,6 @@ private:
     std::vector<std::vector<float>> weight_;   // weight_[k][out*in_ch + in]
     std::vector<float> bias_;
     std::vector<float> history_;               // ring buffer: slots_ x in_ch_
-};
-
-enum class Activation { Tanh, Hardtanh, Fasttanh, ReLU, Sigmoid, Identity };
-
-inline Activation parse_activation(const std::string& name) {
-    if (name == "Tanh") return Activation::Tanh;
-    if (name == "Hardtanh") return Activation::Hardtanh;
-    if (name == "Fasttanh") return Activation::Fasttanh;
-    if (name == "ReLU") return Activation::ReLU;
-    if (name == "Sigmoid") return Activation::Sigmoid;
-    return Activation::Tanh;   // NAM's default activation
-}
-
-inline float apply_activation(Activation a, float x) {
-    switch (a) {
-        case Activation::Tanh: return std::tanh(x);
-        case Activation::Hardtanh: return x < -1.0f ? -1.0f : (x > 1.0f ? 1.0f : x);
-        case Activation::Fasttanh: return std::tanh(x);   // exact path; the approximation is an opt-in optimization
-
-        case Activation::ReLU: return x > 0.0f ? x : 0.0f;
-        case Activation::Sigmoid: return 1.0f / (1.0f + std::exp(-x));
-        case Activation::Identity: return x;
-    }
-    return std::tanh(x);
-}
-
-// Static per-layer-array configuration parsed from the .nam JSON.
-struct LayerArrayConfig {
-    int input_size = 1;
-    int condition_size = 1;
-    int channels = 1;
-    int kernel_size = 1;
-    std::vector<int> dilations;
-    int head_size = 1;
-    std::string activation = "Tanh";
-    bool gated = false;
-    bool head_bias = false;
 };
 
 // A single WaveNet layer: dilated conv + input-mixin + activation (optionally
@@ -351,6 +319,7 @@ public:
         in_channels_ = in_channels;
         sample_rate_ = sample_rate;
         error_.clear();
+        block_ok_ = false;
 
         if (arrays_cfg_.empty()) { error_ = "WaveNet requires at least one layer array"; return false; }
 
@@ -372,6 +341,7 @@ public:
                          + " input_size must equal the previous array's channel count";
                 return false;
             }
+        if (!check_shape_bounds()) return false;
 
         arrays_.clear();
         arrays_.resize(arrays_cfg_.size());
@@ -400,11 +370,35 @@ public:
         head_buf_b_.assign(64, 0.0f);
         layer_buf_a_.assign(64, 0.0f);
         layer_buf_b_.assign(64, 0.0f);
-        return weights_consumed_ == weights_.size();
+        if (weights_consumed_ != weights_.size()) return false;
+        block_ok_ = block_.build(arrays_cfg_, weights_.data(), weights_.size());
+        block_.set_tanh_mode(tanh_mode_);
+        return true;
     }
+
+    // Which CPU implementation process()/process_sample()/prewarm() run.
+    //   Block   the layer-major block engine (nam_wavenet_block.hpp) — the default
+    //           whenever the model's shape is covered.
+    //   Oracle  the per-sample reference forward below, kept as the readable
+    //           correctness oracle the block engine is tested against. Always
+    //           exact tanh (the tanh mode does not apply to it).
+    // Switching engines does not transfer state; reset() or prewarm() after.
+    enum class CpuEngine { Block, Oracle };
+    void set_cpu_engine(CpuEngine e) { engine_ = e; }
+    CpuEngine cpu_engine() const { return use_block() ? CpuEngine::Block : CpuEngine::Oracle; }
+    bool block_engine_available() const { return block_ok_; }
+
+    // Tanh evaluation for the block engine (see nam_kernels.hpp). Off the audio
+    // thread; takes effect on the next processed sample.
+    void set_tanh_mode(TanhMode m) {
+        tanh_mode_ = m;
+        block_.set_tanh_mode(m);
+    }
+    TanhMode tanh_mode() const { return tanh_mode_; }
 
     void reset() {
         for (LayerArray& a : arrays_) a.reset();
+        block_.reset();
     }
 
     // Samples of past input that influence the current output — the sum over every
@@ -426,8 +420,7 @@ public:
     // (it runs thousands of samples); never the audio thread.
     void prewarm() {
         reset();
-        for (std::uint64_t i = 0; i < prewarm_sample_count(); ++i)
-            process_sample(0.0f);
+        run_silence(prewarm_sample_count());
     }
 
     std::uint64_t prewarm_sample_count() const noexcept {
@@ -449,13 +442,30 @@ public:
     void prewarm_block_aligned(std::uint32_t block_size) {
         if (block_size == 0) return;
         reset();
-        const auto n = prewarm_block_count(block_size) * block_size;
-        for (long long i = 0; i < n; ++i) process_sample(0.0f);
+        run_silence(prewarm_block_count(block_size) * block_size);
     }
 
-    // One mono sample in -> one mono output sample. The per-sample core; process()
-    // wraps it for a block. Carries dilation history across calls (streaming).
+    // One mono sample in -> one mono output sample on the selected CPU engine.
+    // Carries dilation history across calls (streaming).
     float process_sample(float x) {
+        if (use_block()) {
+            float y = 0.0f;
+            block_.process(&x, &y, 1);
+            return y;
+        }
+        return oracle_process_sample(x);
+    }
+
+    void process(const float* in, float* out, std::uint32_t n) {
+        if (use_block()) {
+            block_.process(in, out, n);
+            return;
+        }
+        for (std::uint32_t i = 0; i < n; ++i) out[i] = oracle_process_sample(in[i]);
+    }
+
+    // The per-sample reference forward (the Oracle engine).
+    float oracle_process_sample(float x) {
         const float cond[1] = {x};                      // condition == raw input
         float in0[1] = {x};                             // array-0 layer input == raw input
 
@@ -487,10 +497,6 @@ public:
         return head_scale_ * (*ho_prev)[0];
     }
 
-    void process(const float* in, float* out, std::uint32_t n) {
-        for (std::uint32_t i = 0; i < n; ++i) out[i] = process_sample(in[i]);
-    }
-
     // Accessors / diagnostics.
     const std::vector<LayerArrayConfig>& arrays() const { return arrays_cfg_; }
     float head_scale() const { return head_scale_; }
@@ -508,6 +514,86 @@ public:
     const std::string& error() const { return error_; }
 
 private:
+    // Reject a shape before anything sized by it is allocated: per-layer ranges,
+    // the receptive field, and the weight count (computed from the config, the
+    // same arithmetic as LayerArray::weight_count()) against the file's weights,
+    // plus the floats the weights and every layer history would take.
+    bool check_shape_bounds() {
+        long rf = 0;
+        std::size_t expected = 1;   // trailing head_scale
+        std::size_t history = 0;
+        for (std::size_t i = 0; i < arrays_cfg_.size(); ++i) {
+            const LayerArrayConfig& a = arrays_cfg_[i];
+            const std::string where = "layer array " + std::to_string(i) + ": ";
+            if (a.channels < 1 || a.channels > kMaxChannels || a.head_size < 1 || a.head_size > kMaxChannels
+                || a.input_size < 1 || a.input_size > kMaxChannels || a.condition_size != 1) {
+                error_ = where + "channel, head or input size out of range (1.." + std::to_string(kMaxChannels) + ")";
+                return false;
+            }
+            if (a.kernel_size < 1 || a.kernel_size > kMaxKernelSize) {
+                error_ = where + "kernel_size out of range (1.." + std::to_string(kMaxKernelSize) + ")";
+                return false;
+            }
+            if (a.dilations.empty()) {
+                error_ = where + "no dilations";
+                return false;
+            }
+            const std::size_t C = static_cast<std::size_t>(a.channels);
+            const std::size_t Z = a.gated ? 2 * C : C;
+            const std::size_t K = static_cast<std::size_t>(a.kernel_size);
+            const std::size_t H = static_cast<std::size_t>(a.head_size);
+            expected += C * static_cast<std::size_t>(a.input_size);
+            for (int d : a.dilations) {
+                if (d < 1 || d > (1 << 16)) {
+                    error_ = where + "dilation out of range (1.." + std::to_string(1 << 16) + ")";
+                    return false;
+                }
+                const long reach = static_cast<long>(a.kernel_size - 1) * d;
+                rf += reach;
+                if (rf > kMaxReceptiveField) {
+                    error_ = "receptive field exceeds " + std::to_string(kMaxReceptiveField) + " samples";
+                    return false;
+                }
+                expected += Z * C * K + Z + Z + C * C + C;
+                // The oracle ring and the block engine's linear buffer (reach plus
+                // a run span, channels padded to four) both hold this layer's input.
+                history += (static_cast<std::size_t>(reach) + 1u) * C
+                           + (2u * static_cast<std::size_t>(reach) + 1024u) * ((C + 3u) & ~std::size_t{3});
+            }
+            expected += H * C + (a.head_bias ? H : 0u);
+        }
+        expected_weight_count_ = expected;
+        if (expected + history > kMaxModelFloats) {
+            error_ = "model would allocate more than " + std::to_string(kMaxModelFloats) + " floats";
+            return false;
+        }
+        if (weights_.size() != expected) {
+            std::ostringstream ss;
+            ss << "weight count mismatch: file provides " << weights_.size()
+               << " floats, model layout consumes " << expected;
+            error_ = ss.str();
+            return false;
+        }
+        return true;
+    }
+
+    bool use_block() const { return block_ok_ && engine_ == CpuEngine::Block; }
+
+    void run_silence(std::uint64_t n) {
+        float zeros[WaveNetBlockEngine::kRun] = {};
+        float sink[WaveNetBlockEngine::kRun];
+        while (n > 0) {
+            const auto m = static_cast<std::uint32_t>(
+                std::min<std::uint64_t>(n, static_cast<std::uint64_t>(WaveNetBlockEngine::kRun)));
+            process(zeros, sink, m);
+            n -= m;
+        }
+    }
+
+    WaveNetBlockEngine block_;
+    bool block_ok_ = false;
+    CpuEngine engine_ = CpuEngine::Block;
+    TanhMode tanh_mode_ = TanhMode::Exact;
     std::vector<LayerArrayConfig> arrays_cfg_;
     std::vector<LayerArray> arrays_;
     std::vector<float> weights_;
@@ -641,11 +727,18 @@ inline bool load_nam(const std::string& path, NamModel& out, std::string* error 
             || (L.hasObjectMember("activation") && L["activation"].isArray()))
             return fail("A2-shaped WaveNet capture; rebuild with GPU_NAM_WITH_A2 enabled");
         LayerArrayConfig a;
-        a.input_size = static_cast<int>(detail::num(L["input_size"]));
-        a.condition_size = static_cast<int>(detail::num(L["condition_size"]));
-        a.channels = static_cast<int>(detail::num(L["channels"]));
-        a.kernel_size = static_cast<int>(detail::num(L["kernel_size"]));
-        a.head_size = static_cast<int>(detail::num(L["head_size"]));
+        // Integers are range-checked before the cast, so a huge, negative or
+        // fractional value is a load error rather than undefined behavior.
+        bool ints_ok = true;
+        a.input_size = static_cast<int>(detail::parse_int(L["input_size"], 1, kMaxChannels, ints_ok));
+        a.condition_size = static_cast<int>(detail::parse_int(L["condition_size"], 1, kMaxChannels, ints_ok));
+        a.channels = static_cast<int>(detail::parse_int(L["channels"], 1, kMaxChannels, ints_ok));
+        a.kernel_size = static_cast<int>(detail::parse_int(L["kernel_size"], 1, kMaxKernelSize, ints_ok));
+        a.head_size = static_cast<int>(detail::parse_int(L["head_size"], 1, kMaxChannels, ints_ok));
+        if (!ints_ok)
+            return fail("layer " + std::to_string(i) + ": input_size, condition_size, channels, head_size (1.."
+                        + std::to_string(kMaxChannels) + ") or kernel_size (1.." + std::to_string(kMaxKernelSize)
+                        + ") is missing or out of range");
         a.head_bias = L.hasObjectMember("head_bias") && L["head_bias"].getWithDefault<bool>(false);
         a.gated = L.hasObjectMember("gated") && L["gated"].getWithDefault<bool>(false);
         if (L.hasObjectMember("activation") && L["activation"].isString())
@@ -680,10 +773,11 @@ inline bool load_nam(const std::string& path, NamModel& out, std::string* error 
         if (!dil.isArray() || dil.size() == 0)
             return fail("layer " + std::to_string(i) + ": 'dilations' must be a non-empty array");
         for (uint32_t d = 0; d < dil.size(); ++d) {
-            const int dv = static_cast<int>(detail::num(dil[d]));
             // Keep the receptive field (and hence prewarm cost) bounded and int-safe.
             // Real captures top out around 512; the cap is far above that.
-            if (dv <= 0 || dv > (1 << 16))
+            bool dok = true;
+            const int dv = static_cast<int>(detail::parse_int(dil[d], 1, 1 << 16, dok));
+            if (!dok)
                 return fail("layer " + std::to_string(i) + ": dilation out of range (1.." + std::to_string(1 << 16) + ")");
             a.dilations.push_back(dv);
         }

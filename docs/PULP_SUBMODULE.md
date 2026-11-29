@@ -4,10 +4,13 @@ GPU NAM builds against the Pulp SDK vendored at `./pulp`. The submodule is pinne
 to a specific Pulp commit so a clone always builds against a known framework
 version.
 
-The current pin is Pulp SDK v0.890.0, source commit
-`a883a45af7de9fdc7cd5f8cd2767ae891c6fa7d4`. The matching Darwin arm64 SDK
-artifact has SHA-256
-`9af69df239c53a5d47f3b7d8f62eeaafb9d057fda58c59c7ab506b681f2f512b`.
+The current pin is Pulp `main` at
+`09f38fa957dcc652537911b93bfdb1195b782ecd` (Pulp 0.997.1). It includes the
+saturating WGSL tanh from Generous-Corp/pulp#10635, which keeps the GPU WaveNet
+engine finite on captures with large pre-activations.
+
+The earlier installed-SDK and physical-lifecycle validation records in `docs/`
+name the SDK versions they were run against; they were not repeated for this pin.
 
 ## Updating the pin
 

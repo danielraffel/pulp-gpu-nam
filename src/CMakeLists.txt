@@ -36,6 +36,15 @@ if(_gpu_nam_arch_defs)
     add_compile_definitions(${_gpu_nam_arch_defs})
 endif()
 
+# The CPU engines' optional TanhMode::Vector evaluates tanh/exp array-wide with
+# Accelerate's vForce on Apple (nam_kernels.hpp). Directory-wide for the same ODR
+# reason as the toggles: every target that compiles the inference headers must
+# agree on the define.
+if(APPLE)
+    add_compile_definitions(GPU_NAM_HAVE_ACCELERATE=1)
+    link_libraries("-framework Accelerate")
+endif()
+
 if(TARGET Catch2::Catch2WithMain)
     add_executable(gpu-nam-gpu-cpu-diagnostic-options-test
         test_gpu_nam_gpu_cpu_diagnostic_options.cpp)
@@ -109,6 +118,8 @@ if(TARGET pulp::runtime)
             add_executable(gpu-nam-model-test test_nam_model.cpp)
             target_link_libraries(gpu-nam-model-test PRIVATE pulp::runtime Catch2::Catch2WithMain)
             target_include_directories(gpu-nam-model-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+            target_compile_definitions(gpu-nam-model-test PRIVATE
+                GPU_NAM_MODELS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/models")
             add_test(NAME gpu-nam-model-test COMMAND gpu-nam-model-test)
         endif()
 
@@ -133,6 +144,8 @@ if(TARGET pulp::runtime)
             add_executable(gpu-nam-lstm-test test_nam_lstm.cpp)
             target_link_libraries(gpu-nam-lstm-test PRIVATE pulp::runtime Catch2::Catch2WithMain)
             target_include_directories(gpu-nam-lstm-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+            target_compile_definitions(gpu-nam-lstm-test PRIVATE
+                GPU_NAM_MODELS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/models")
             add_test(NAME gpu-nam-lstm-test COMMAND gpu-nam-lstm-test)
         endif()
 
@@ -216,7 +229,7 @@ if(TARGET pulp::render AND TARGET pulp::gpu-audio)
     # Standalone plists), the custom AU plist (below), and the processor
     # descriptor (GPU_NAM_VERSION_STRING compile define) so the three can't drift
     # — the AU plist silently froze at 1.0.0 before this was centralized.
-    set(GPU_NAM_VERSION "1.2.4")
+    set(GPU_NAM_VERSION "1.3.0")
     add_compile_definitions(GPU_NAM_VERSION_STRING="${GPU_NAM_VERSION}")
 
     set(_gpu_nam_experimental_sources)
@@ -318,10 +331,69 @@ if(TARGET pulp::render AND TARGET pulp::gpu-audio)
         target_include_directories(GpuNam_Core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
         target_link_libraries(GpuNam_Core PUBLIC
             pulp::render pulp::gpu-audio pulp::signal pulp::view pulp::canvas pulp::runtime)
-        # Source-tree asset fallback for dev/standalone runs from the build tree;
-        # shipped bundles resolve the executable-relative Resources/assets/nam copy.
+        # Shipped formats must resolve assets from their executable-relative
+        # Resources copy. Keep the shared plugin core free of a source-tree
+        # absolute path; development-only tools below provide their own
+        # GPU_NAM_ASSET_DIR fallback when they run outside a bundle.
+    endif()
+
+    if(GPU_NAM_BUILD_FORGE_ADAPTER)
+        if(NOT TARGET GpuNam_Core)
+            message(FATAL_ERROR
+                "GPU_NAM_BUILD_FORGE_ADAPTER requires the GpuNam_Core target")
+        endif()
+        # The Forge adapter is a development-only source-tree consumer.  Its
+        # exported interface definitions reach downstream headers, but the
+        # existing processor object is compiled here and must receive the same
+        # owner-selected paths or gpu_nam_default_model_path() remains empty.
+        # Packaged plugin targets do not enable this option and continue to
+        # resolve resources relative to their bundle at runtime.
         target_compile_definitions(GpuNam_Core PRIVATE
-            GPU_NAM_ASSET_DIR="${GPU_NAM_ASSETS}")
+            "GPU_NAM_DEFAULT_MODEL_PATH=\"${GPU_NAM_MODEL}\""
+            "GPU_NAM_ASSET_DIR=\"${GPU_NAM_ASSETS}\"")
+        # The adapter is an interface target over the existing processor core.
+        # Forge consumes the same NAM implementation, control authority, and
+        # provider accounting; no second DSP or model registry is introduced.
+        add_library(GpuNam_ForgeAdapter INTERFACE)
+        add_library(GpuNam::ForgeAdapter ALIAS GpuNam_ForgeAdapter)
+        target_include_directories(GpuNam_ForgeAdapter INTERFACE
+            "${CMAKE_CURRENT_SOURCE_DIR}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../include")
+        target_compile_definitions(GpuNam_ForgeAdapter INTERFACE
+            "GPU_NAM_VERSION_STRING=\"${GPU_NAM_VERSION}\""
+            # Forge's external-consumer fixture is a development executable,
+            # not a packaged plugin.  Export the owner-selected source-tree
+            # model and asset roots with the adapter so consumers resolve the
+            # same resources as the owner tests without copying or redefining
+            # GPU-NAM's path policy.
+            "GPU_NAM_DEFAULT_MODEL_PATH=\"${GPU_NAM_MODEL}\""
+            "GPU_NAM_ASSET_DIR=\"${GPU_NAM_ASSETS}\"")
+        # `pulp_add_plugin` keeps the processor implementation in an object
+        # library so each format target can embed it. Propagate those objects
+        # explicitly for graph consumers; an interface link alone would expose
+        # headers while leaving the Processor vtable out of the final binary.
+        target_sources(GpuNam_ForgeAdapter INTERFACE
+            $<TARGET_OBJECTS:GpuNam_Core>)
+        target_link_libraries(GpuNam_ForgeAdapter INTERFACE GpuNam_Core)
+        if(TARGET Pulp::host)
+            target_link_libraries(GpuNam_ForgeAdapter INTERFACE Pulp::host)
+        elseif(TARGET pulp::host)
+            target_link_libraries(GpuNam_ForgeAdapter INTERFACE pulp::host)
+        else()
+            message(FATAL_ERROR
+                "GPU_NAM_BUILD_FORGE_ADAPTER requires the Pulp host graph target")
+        endif()
+
+        if(GPU_NAM_BUILD_TESTS AND TARGET Catch2::Catch2WithMain)
+            add_executable(gpu-nam-forge-adapter-test
+                test_gpu_nam_forge_adapter.cpp)
+            target_link_libraries(gpu-nam-forge-adapter-test PRIVATE
+                GpuNam::ForgeAdapter Catch2::Catch2WithMain)
+            target_compile_definitions(gpu-nam-forge-adapter-test PRIVATE
+                GPU_NAM_DEFAULT_MODEL_PATH="${GPU_NAM_MODEL}"
+                GPU_NAM_ASSET_DIR="${GPU_NAM_ASSETS}")
+            catch_discover_tests(gpu-nam-forge-adapter-test)
+        endif()
     endif()
 
     # Bundle the default model into each format's Resources so the plugin finds it
@@ -483,15 +555,40 @@ if(TARGET pulp::render AND TARGET pulp::gpu-audio)
     endif()
 endif()
 
+# Headless CLAP host check: a reset after silence matches a fresh activation.
+if(APPLE AND TARGET GpuNam_CLAP)
+    set(_gpu_nam_reset_clap_include "${PULP_CLAP_INCLUDE_DIR}")
+    if(NOT EXISTS "${_gpu_nam_reset_clap_include}/clap/clap.h" AND DEFINED CLAP_SOURCE_DIR)
+        set(_gpu_nam_reset_clap_include "${CLAP_SOURCE_DIR}/include")
+    endif()
+    add_executable(gpu-nam-clap-reset-test test_gpu_nam_clap_reset.cpp)
+    target_include_directories(gpu-nam-clap-reset-test PRIVATE "${_gpu_nam_reset_clap_include}")
+    target_link_libraries(gpu-nam-clap-reset-test PRIVATE ${CMAKE_DL_LIBS})
+    add_dependencies(gpu-nam-clap-reset-test GpuNam_CLAP)
+    add_test(NAME gpu-nam-clap-reset-after-silence
+        COMMAND gpu-nam-clap-reset-test $<TARGET_FILE:GpuNam_CLAP>)
+    set_tests_properties(gpu-nam-clap-reset-after-silence PROPERTIES TIMEOUT 60)
+endif()
+
 # This opt-in binary is acceptance instrumentation, not a distributable plugin.
 if(GPU_NAM_NATIVE_HOST_PROBE)
-    if(NOT APPLE OR NOT TARGET GpuNam_CLAP OR NOT GPU_NAM_EXPERIMENTAL_STAMPED_WAVENET)
-        message(FATAL_ERROR "Native host probe requires the macOS stamped CLAP target")
+    if(NOT APPLE OR NOT TARGET GpuNam_CLAP OR
+       (NOT GPU_NAM_EXPERIMENTAL_STAMPED_WAVENET AND
+        NOT GPU_NAM_EXPERIMENTAL_SHARED_WAVENET_SESSION))
+        message(FATAL_ERROR
+            "Native host probe requires the macOS CLAP target and an experimental "
+            "WaveNet adapter (stamped or shared-session)")
     endif()
     target_compile_definitions(GpuNam_CLAP PRIVATE GPU_NAM_NATIVE_HOST_PROBE=1)
     target_link_options(GpuNam_CLAP PRIVATE "LINKER:-exported_symbol,_gpu_nam_host_probe_v1")
+    # Installed SDKs provide PULP_CLAP_INCLUDE_DIR; source checkouts use the
+    # FetchContent CLAP source directory instead.
+    set(_gpu_nam_clap_include "${PULP_CLAP_INCLUDE_DIR}")
+    if(NOT EXISTS "${_gpu_nam_clap_include}/clap/clap.h" AND DEFINED CLAP_SOURCE_DIR)
+        set(_gpu_nam_clap_include "${CLAP_SOURCE_DIR}/include")
+    endif()
     add_executable(gpu-nam-clap-host-test test_gpu_nam_clap_host.cpp)
-    target_include_directories(gpu-nam-clap-host-test PRIVATE "${PULP_CLAP_INCLUDE_DIR}")
+    target_include_directories(gpu-nam-clap-host-test PRIVATE "${_gpu_nam_clap_include}")
     target_link_libraries(gpu-nam-clap-host-test PRIVATE ${CMAKE_DL_LIBS})
     add_dependencies(gpu-nam-clap-host-test GpuNam_CLAP)
     add_test(NAME gpu-nam-clap-host-acceptance

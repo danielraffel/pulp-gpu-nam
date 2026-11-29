@@ -10,6 +10,7 @@
 
 #include <pulp/audio/audio_file.hpp>
 #include <pulp/format/headless.hpp>
+#include <pulp/render/gpu_compute.hpp>
 #include <pulp/midi/buffer.hpp>
 #include <pulp/state/store.hpp>
 
@@ -18,13 +19,33 @@
 #include "gpu_nam_processor.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <cstdlib>
+#include <new>
 #include <chrono>
 #include <cmath>
 #include <fstream>
+#include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace pulp::examples;
+
+// Allocation probe for the reset tests: counts operator new on the arming thread
+// only, so the processor's worker thread cannot trip it.
+namespace {
+thread_local bool g_plugin_count_allocs = false;
+std::atomic<long> g_plugin_allocs{0};
+}  // namespace
+void* operator new(std::size_t n) {
+    if (g_plugin_count_allocs)
+        g_plugin_allocs.fetch_add(1, std::memory_order_relaxed);
+    if (void* p = std::malloc(n ? n : 1)) return p;
+    throw std::bad_alloc();
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
 namespace {
 
@@ -107,13 +128,18 @@ struct Driver {
         pctx.sample_rate = sr;
         pctx.num_samples = static_cast<int>(b);
     }
-    std::vector<float> block_io(const std::vector<float>& in, int sleep_ms) {
+    // Runs one block in place: out_l/out_r hold the result. Allocation-free, so
+    // a test can count the processor's own allocations around it.
+    void process_block(const std::vector<float>& in) {
         for (std::size_t i = 0; i < block; ++i) in_l[i] = in_r[i] = i < in.size() ? in[i] : 0.0f;
         const float* ip[2] = {in_l.data(), in_r.data()};
         float* op[2] = {out_l.data(), out_r.data()};
         pulp::audio::BufferView<const float> iv(ip, 2, block);
         pulp::audio::BufferView<float> ov(op, 2, block);
         proc.process(ov, iv, mi, mo, pctx);
+    }
+    std::vector<float> block_io(const std::vector<float>& in, int sleep_ms) {
+        process_block(in);
         if (sleep_ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(sleep_ms));
         return {out_l.begin(), out_l.end()};
     }
@@ -127,6 +153,17 @@ template <class F>
 bool pump_until(Driver& d, int max_iter, int sleep_ms, F pred) {
     for (int i = 0; i < max_iter && !pred(); ++i) d.pump(1, sleep_ms);
     return pred();
+}
+
+// True when this machine has a GPU device the engine can use. The GPU tests
+// below skip only when there is none; with a device present, an engine that
+// fails to come up is a failure, not a skip.
+bool gpu_device_present() {
+    static const bool present = [] {
+        auto g = pulp::render::GpuCompute::create();
+        return g && g->initialize_standalone();
+    }();
+    return present;
 }
 
 void prepare_proc(GpuNamProcessor& proc, pulp::state::StateStore& store, double sr,
@@ -365,6 +402,52 @@ TEST_CASE("GPU NAM CPU engine produces finite non-trivial amped output", "[nam]"
     REQUIRE(energy > 1e-4);   // the amp produced real output
 }
 
+TEST_CASE("GPU NAM CPU engine evaluates the NAM-compatible rational tanh", "[nam]") {
+    // The published CPU engine (the objects the audio thread runs) carries the
+    // rational mode after prepare and after a reload. The transfer curve is drawn
+    // in the same mode, so it equals a NamRational curve of the bundled model and
+    // differs from the Exact curve by the approximation's error.
+    GpuNamProcessor proc;
+    pulp::state::StateStore store;
+    prepare_proc(proc, store, 48000.0, GpuNamProcessor::kInternalBlock, /*engine=*/0.0f);
+    REQUIRE(GpuNamProcessor::kCpuTanhMode == nam::TanhMode::NamRational);
+    REQUIRE(proc.cpu_engine_tanh_mode() == nam::TanhMode::NamRational);
+    {
+        Driver d(proc, GpuNamProcessor::kInternalBlock, 48000.0);
+        proc.load_model("");   // rebuilds the CPU engine on the worker
+        d.pump(20, 5);
+    }
+    REQUIRE(proc.cpu_engine_tanh_mode() == nam::TanhMode::NamRational);
+
+    auto curve_for = [](nam::TanhMode mode) {
+        nam::NamRuntime m;
+        std::string err;
+        REQUIRE(nam::load_nam_runtime(GPU_NAM_DEFAULT_MODEL_PATH, m, &err));
+        m.set_tanh_mode(mode);
+        TransferCurve c{};
+        for (int p = 0; p < kCurvePoints; ++p) {
+            const float x = -kCurveRange + 2.0f * kCurveRange * p / (kCurvePoints - 1);
+            m.reset();
+            float y = 0.0f;
+            for (int i = 0; i < 1024; ++i) y = m.process_sample(x);
+            c[static_cast<std::size_t>(p)] = y;
+        }
+        return c;
+    };
+    const TransferCurve played = proc.transfer_curve_snapshot();
+    const TransferCurve rational = curve_for(nam::TanhMode::NamRational);
+    const TransferCurve exact = curve_for(nam::TanhMode::Exact);
+    float max_vs_rational = 0.0f, max_vs_exact = 0.0f;
+    for (std::size_t i = 0; i < played.size(); ++i) {
+        max_vs_rational = std::max(max_vs_rational, std::fabs(played[i] - rational[i]));
+        max_vs_exact = std::max(max_vs_exact, std::fabs(played[i] - exact[i]));
+    }
+    INFO("max |played - rational| = " << max_vs_rational << ", max |played - exact| = " << max_vs_exact);
+    REQUIRE(max_vs_rational == 0.0f);
+    REQUIRE(max_vs_exact > 1e-6f);
+    proc.release();
+}
+
 TEST_CASE("GPU NAM bypass passes the dry signal", "[nam]") {
     constexpr std::size_t BLOCK = GpuNamProcessor::kInternalBlock;
     constexpr double SR = 48000.0;
@@ -418,6 +501,7 @@ TEST_CASE("GPU NAM GPU engine reproduces the CPU engine", "[nam][gpu]") {
     REQUIRE(proc.gpu_engine_active());
 #endif
     if (!proc.gpu_engine_active()) {
+        REQUIRE_FALSE(gpu_device_present());
         WARN("GPU engine unavailable — skipping GPU-vs-CPU test (CPU path still covered).");
         proc.release();
         return;
@@ -535,6 +619,7 @@ TEST_CASE("GPU NAM GPU engine keeps stereo channels independent on the shared de
     REQUIRE(gpu_ready);
 #endif
     if (!gpu_ready) {
+        REQUIRE_FALSE(gpu_device_present());
         WARN("GPU engine unavailable — skipping stereo-independence test (CPU path covered).");
         return;
     }
@@ -586,6 +671,7 @@ TEST_CASE("GPU NAM switches Engine CPU->GPU->CPU live at fixed latency", "[nam][
 
     store.set_value(kEngine, 1.0f);
     if (!pump_until(d, 150, 8, [&] { return proc.gpu_engine_active(); })) {
+        REQUIRE_FALSE(gpu_device_present());
         WARN("GPU engine unavailable — skipping live-switch test.");
         proc.release();
         return;
@@ -877,6 +963,132 @@ TEST_CASE("GPU NAM noise gate attenuates a sub-threshold signal", "[nam]") {
     REQUIRE(e_gated < e_open * 0.05);     // the gate cut the sub-threshold signal hard
 }
 
+namespace {
+
+// One render of a CPU-engine processor with default gate/tone/output settings:
+// `pre_blocks` of `pre` input, then `x_blocks` of `x`. The first block of `x`
+// carries `reset_requested`; block `jump_at` of `x` carries `transport_jump`.
+// Returns channel 0 of the `x` section and the reported latency.
+struct ResetRender {
+    std::vector<float> out;
+    std::size_t latency = 0;
+    long reset_block_allocs = 0;
+    std::string arch;   // the architecture actually prepared ("none" if the load failed)
+};
+ResetRender render_reset_case(double sr, const std::vector<float>& pre, int pre_blocks, bool reset,
+                              const std::vector<float>& x, int x_blocks, int jump_at = -1,
+                              const std::string& model_path = {}) {
+    constexpr std::size_t BLOCK = GpuNamProcessor::kInternalBlock;
+    GpuNamProcessor proc;
+    pulp::state::StateStore store;
+    proc.set_state_store(&store);
+    proc.define_parameters(store);
+    store.set_value(kEngine, 0.0f);
+    if (!model_path.empty()) proc.load_model(model_path);
+    pulp::format::PrepareContext ctx;
+    ctx.sample_rate = sr;
+    ctx.max_buffer_size = static_cast<int>(BLOCK);
+    ctx.input_channels = 2;
+    ctx.output_channels = 2;
+    proc.prepare(ctx);
+    Driver d(proc, BLOCK, sr);
+    for (int b = 0; b < pre_blocks; ++b) d.block_io(pre, 0);
+    ResetRender r;
+    r.latency = static_cast<std::size_t>(proc.latency_samples());
+    r.arch = proc.model_arch();
+    for (int b = 0; b < x_blocks; ++b) {
+        d.pctx.reset_requested = reset && b == 0;
+        d.pctx.transport_jump = b == jump_at;
+        if (b == 0) {
+            g_plugin_allocs = 0;
+            g_plugin_count_allocs = true;
+            d.process_block(x);
+            g_plugin_count_allocs = false;
+            r.reset_block_allocs = g_plugin_allocs.load();
+        } else {
+            d.process_block(x);
+        }
+        r.out.insert(r.out.end(), d.out_l.begin(), d.out_l.end());
+    }
+    d.pctx.reset_requested = d.pctx.transport_jump = false;
+    proc.release();
+    return r;
+}
+
+double energy_from(const std::vector<float>& v, std::size_t from, std::size_t n) {
+    double e = 0.0;
+    for (std::size_t i = from; i < from + n && i < v.size(); ++i) e += static_cast<double>(v[i]) * v[i];
+    return e;
+}
+
+double max_abs_diff(const std::vector<float>& a, const std::vector<float>& b) {
+    double m = 0.0;
+    for (std::size_t i = 0; i < a.size() && i < b.size(); ++i)
+        m = std::max(m, std::abs(static_cast<double>(a[i]) - b[i]));
+    return m;
+}
+
+}  // namespace
+
+// A host that keeps processing silence while stopped and then resets (rather than
+// reactivates) at the start of a render must get the same output as a freshly
+// prepared processor, with the default gate on.
+TEST_CASE("GPU NAM host reset restarts the gate from open after silence", "[nam][gate][reset]") {
+    constexpr std::size_t BLOCK = GpuNamProcessor::kInternalBlock;
+    const std::vector<float> silence;
+    const auto tone = sine(BLOCK, 0.06f, 0.25f);   // -12 dBFS, far above the -80 dB gate
+    const auto fresh = render_reset_case(48000.0, silence, 0, false, tone, 8);
+    const auto stale = render_reset_case(48000.0, silence, 100, false, tone, 8);
+    const auto reset = render_reset_case(48000.0, silence, 100, true, tone, 8);
+    const std::size_t lat = fresh.latency;
+    REQUIRE(fresh.out.size() > lat + BLOCK);
+    INFO("latency " << lat << ", first wet block energy fresh=" << energy_from(fresh.out, lat, BLOCK)
+                    << " stale=" << energy_from(stale.out, lat, BLOCK));
+    REQUIRE(energy_from(fresh.out, lat, BLOCK) > 1e-4);
+    // Control: without the reset the silence closed the gate.
+    REQUIRE(energy_from(stale.out, lat, BLOCK) < energy_from(fresh.out, lat, BLOCK) * 0.01);
+    INFO("max |reset - fresh| = " << max_abs_diff(reset.out, fresh.out));
+    REQUIRE(reset.out == fresh.out);
+    REQUIRE(reset.reset_block_allocs == 0);
+}
+
+// A host reset means "start fresh": after real audio, a reset followed by X must
+// give exactly what a fresh prepare followed by X gives, model history included.
+TEST_CASE("GPU NAM host reset after audio bit-matches a fresh prepare", "[nam][reset]") {
+    constexpr std::size_t BLOCK = GpuNamProcessor::kInternalBlock;
+    const auto loud = sine(BLOCK, 0.013f, 0.7f);
+    const auto x = sine(BLOCK, 0.041f, 0.3f);
+    // Control: the allocation probe sees an allocation on this thread.
+    g_plugin_allocs = 0;
+    g_plugin_count_allocs = true;
+    { std::vector<float> probe(16); (void)probe; }
+    g_plugin_count_allocs = false;
+    REQUIRE(g_plugin_allocs.load() == 1);
+    for (double sr : {48000.0, 44100.0}) {   // matched rate, and resampling around the model
+        INFO("host rate " << sr);
+        const auto fresh = render_reset_case(sr, loud, 0, false, x, 12);
+        const auto stale = render_reset_case(sr, loud, 40, false, x, 12);
+        const auto reset = render_reset_case(sr, loud, 40, true, x, 12);
+        // Control: without the reset the earlier audio changes the output.
+        REQUIRE(max_abs_diff(stale.out, fresh.out) > 1e-4);
+        INFO("max |reset - fresh| = " << max_abs_diff(reset.out, fresh.out));
+        REQUIRE(reset.out == fresh.out);
+        REQUIRE(reset.reset_block_allocs == 0);
+    }
+}
+
+// A transport jump with continuous input (live monitoring) is not a reset: the
+// output must stay identical to an uninterrupted render, with no step.
+TEST_CASE("GPU NAM transport jump leaves the stream continuous", "[nam][reset]") {
+    constexpr std::size_t BLOCK = GpuNamProcessor::kInternalBlock;
+    const auto x = sine(BLOCK, 0.041f, 0.3f);
+    const std::vector<float> none;
+    const auto plain = render_reset_case(48000.0, none, 0, false, x, 24);
+    const auto jumped = render_reset_case(48000.0, none, 0, false, x, 24, 12);
+    INFO("max |jumped - plain| = " << max_abs_diff(jumped.out, plain.out));
+    REQUIRE(jumped.out == plain.out);
+}
+
 TEST_CASE("GPU NAM EQ is transparent when flat and shapes tone when boosted", "[nam]") {
     constexpr std::size_t BLOCK = GpuNamProcessor::kInternalBlock;
     constexpr double SR = 48000.0;
@@ -1119,9 +1331,10 @@ TEST_CASE("GPU NAM cabinet swap is click-free", "[nam][ir]") {
     }
     proc.release();
 
-    // Baseline max |Δ| over a steady pre-swap window; assert the post-swap stream
-    // never exceeds a small multiple of it (a hard-reset click would spike far
-    // higher). Skip the initial warm-up.
+    // Steady max |Δ| before the swap (cabinet A) and after the crossfade settles
+    // (cabinet B, which is brighter and louder here). The transition window must
+    // stay within a small multiple of the larger of the two: a hard-reset click
+    // spikes far above both. Skip the initial warm-up.
     auto max_delta = [&](std::size_t lo, std::size_t hi) {
         double m = 0.0;
         for (std::size_t i = lo + 1; i < hi && i < out.size(); ++i)
@@ -1129,12 +1342,15 @@ TEST_CASE("GPU NAM cabinet swap is click-free", "[nam][ir]") {
         return m;
     };
     REQUIRE(swap_at > BLOCK * 4);
-    const double baseline = max_delta(BLOCK * 2, swap_at - BLOCK);
-    const double post = max_delta(swap_at, out.size());
+    const double steady_a = max_delta(BLOCK * 2, swap_at - BLOCK);
+    const double steady_b = max_delta(out.size() - BLOCK * 10, out.size());
+    const double transition = max_delta(swap_at, swap_at + BLOCK * 6);
     for (float v : out) REQUIRE(std::isfinite(v));
-    INFO("baseline maxΔ=" << baseline << " post-swap maxΔ=" << post);
-    REQUIRE(baseline > 0.0);
-    CHECK(post < 4.0 * baseline);   // no step discontinuity at the cabinet swap
+    INFO("steady A maxΔ=" << steady_a << " steady B maxΔ=" << steady_b
+         << " transition maxΔ=" << transition);
+    REQUIRE(steady_a > 0.0);
+    REQUIRE(steady_b > 0.0);
+    CHECK(transition < 1.25 * std::max(steady_a, steady_b));   // no step at the swap
 
     std::filesystem::remove(irA);
     std::filesystem::remove(irB);
@@ -1296,17 +1512,19 @@ TEST_CASE("GPU NAM applies a loaded cabinet IR", "[nam]") {
     write_ir_wav(id_path, {1.0f});                          // identity (stays [1] after norm)
     write_ir_wav(lp_path, {0.5f, 0.5f, 0.25f, 0.12f});      // short decaying kernel
 
+    // Each stream has its own latency already trimmed. Without an IR the CPU engine
+    // may run directly on host blocks (zero latency) while an IR forces the
+    // re-block path, so compare over the length all three share.
     const auto no_ir = run_stream_cpu_ir(SR, IB, sig, "");
     const auto ident = run_stream_cpu_ir(SR, IB, sig, id_path);
     const auto decay = run_stream_cpu_ir(SR, IB, sig, lp_path);
-    REQUIRE(no_ir.size() > IB * 2);
-    REQUIRE(ident.size() == no_ir.size());
-    REQUIRE(decay.size() == no_ir.size());
+    const std::size_t n = std::min({no_ir.size(), ident.size(), decay.size()});
+    REQUIRE(n > IB * 2);
 
     // A unit-impulse IR is transparent (0-latency overlap-save): the wet chain is
     // unchanged. Proves the convolver is wired correctly, not just "does something".
     double max_id = 0.0;
-    for (std::size_t i = IB; i < no_ir.size(); ++i)
+    for (std::size_t i = IB; i < n; ++i)
         max_id = std::max(max_id, std::abs(static_cast<double>(ident[i]) - no_ir[i]));
     INFO("identity-IR max_abs_diff=" << max_id);
     REQUIRE(max_id < 1e-3);
@@ -1314,7 +1532,7 @@ TEST_CASE("GPU NAM applies a loaded cabinet IR", "[nam]") {
     // A real (multi-tap) IR is actually convolved in: the output changes and
     // stays finite.
     double diff_e = 0.0, ref_e = 0.0;
-    for (std::size_t i = IB; i < no_ir.size(); ++i) {
+    for (std::size_t i = IB; i < n; ++i) {
         REQUIRE(std::isfinite(decay[i]));
         const double d = static_cast<double>(decay[i]) - no_ir[i];
         diff_e += d * d;
@@ -1327,9 +1545,9 @@ TEST_CASE("GPU NAM applies a loaded cabinet IR", "[nam]") {
     // applied, so the output matches the no-IR path. (Guards the worker/prepare
     // exception firewall around the decode.)
     const auto bad = run_stream_cpu_ir(SR, IB, sig, "/nonexistent/pulp/no_such_ir.wav");
-    REQUIRE(bad.size() == no_ir.size());
+    REQUIRE(bad.size() >= n);
     double max_bad = 0.0;
-    for (std::size_t i = IB; i < no_ir.size(); ++i)
+    for (std::size_t i = IB; i < n; ++i)
         max_bad = std::max(max_bad, std::abs(static_cast<double>(bad[i]) - no_ir[i]));
     INFO("bad-IR-path max_abs_diff=" << max_bad);
     REQUIRE(max_bad < 1e-3);
@@ -1786,3 +2004,31 @@ TEST_CASE("GPU NAM stamped engine requests preserve active history until reprepa
     }
 }
 #endif
+
+// The host reset copies the prewarmed CPU models back; every architecture's
+// state must copy without allocating and restore the model exactly.
+TEST_CASE("GPU NAM host reset is exact and allocation-free for LSTM and A2 models", "[nam][reset]") {
+    constexpr std::size_t BLOCK = GpuNamProcessor::kInternalBlock;
+    const auto loud = sine(BLOCK, 0.013f, 0.7f);
+    const auto x = sine(BLOCK, 0.041f, 0.3f);
+    const auto a2 = (std::filesystem::temp_directory_path() / "gpu_nam_reset_a2.nam").string();
+    std::ofstream(a2, std::ios::binary) << slim_container_nam(2.0f, 3.0f);
+    const std::string lstm = std::string(GPU_NAM_MODELS_DIR) + "/lstm.nam";
+    // load_model() reports nothing, and a failed load runs dry, so check that the
+    // intended architecture is the one actually prepared.
+    const std::pair<std::string, const char*> models[] = {{lstm, "LSTM"}, {a2, "WaveNet-A2"}};
+    for (const auto& [model, arch] : models) {
+        INFO("model " << model);
+        const auto fresh = render_reset_case(48000.0, loud, 0, false, x, 12, -1, model);
+        REQUIRE(fresh.arch == arch);
+        const auto stale = render_reset_case(48000.0, loud, 40, false, x, 12, -1, model);
+        const auto reset = render_reset_case(48000.0, loud, 40, true, x, 12, -1, model);
+        REQUIRE(energy_from(fresh.out, fresh.latency, BLOCK) > 1e-6);
+        // Control: without the reset the earlier audio changes the output.
+        REQUIRE(max_abs_diff(stale.out, fresh.out) > 1e-6);
+        INFO("max |reset - fresh| = " << max_abs_diff(reset.out, fresh.out));
+        REQUIRE(reset.out == fresh.out);
+        REQUIRE(reset.reset_block_allocs == 0);
+    }
+    std::filesystem::remove(a2);
+}

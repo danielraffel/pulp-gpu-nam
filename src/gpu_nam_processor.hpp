@@ -139,6 +139,13 @@ public:
     // 48 kHz; the re-block FIFO adds this much latency, reported for host PDC.
     static constexpr std::size_t kInternalBlock = 512;
 
+    // Tanh evaluation for the inline CPU engine (nam_kernels.hpp). NamRational
+    // reproduces what NAM players with fast tanh enabled output, and is the
+    // cheapest mode; Exact (libm) is the reference-accuracy alternative. The GPU
+    // engine and its fallback copies always evaluate exact tanh, so switching the
+    // Engine control moves between the two by the approximation's error.
+    static constexpr nam::TanhMode kCpuTanhMode = nam::TanhMode::NamRational;
+
     // Engine=Auto offloads to the GPU only when the measured CPU inference exceeds
     // this fraction of one internal block's real-time budget.
     static constexpr double kAutoGpuBudgetFraction = 0.5;
@@ -457,6 +464,13 @@ public:
     /// shipped demo; a GPU_NAM_WITH_LICENSE build reports Registered / Unregistered.
     std::string license_status() const { return license_.status_text(); }
 
+    /// Tanh mode of the published inline CPU engine (Exact when none is
+    /// published). Diagnostic; reads the same pointer the audio thread uses.
+    nam::TanhMode cpu_engine_tanh_mode() const {
+        const CpuEngine* cpu = cpu_active_.load(std::memory_order_acquire);
+        return cpu ? cpu->model[0].tanh_mode() : nam::TanhMode::Exact;
+    }
+
     /// Snapshot of the input→output transfer ("amp character") curve. UI-thread
     /// only — never the audio thread.
     TransferCurve transfer_curve_snapshot() const {
@@ -511,11 +525,9 @@ public:
             ? 1.0f - static_cast<float>(2.0 * M_PI * 10.0 / sample_rate_) : 0.999f;
         for (std::size_t ch = 0; ch < kChannels; ++ch) {
             gate_[ch].set_sample_rate(static_cast<float>(sample_rate_));
-            gate_[ch].reset();
-            for (auto& b : tone_[ch]) b.reset();
             dc_[ch].set_pole(dc_pole);
-            dc_[ch].reset();
         }
+        reset_stream_filters();
         cached_gate_threshold_ = std::nanf("");
         cached_bass_ = cached_middle_ = cached_treble_ = std::nanf("");
 
@@ -598,10 +610,8 @@ public:
         // audio thread via cpu_active_ (built/freed only off the audio thread).
         {
             auto cpu = std::make_unique<CpuEngine>();
-            for (std::size_t ch = 0; ch < kChannels; ++ch) {
-                cpu->model[ch] = model;
-                cpu->model[ch].prewarm();   // silence steady-state — no cold-start thump
-            }
+            for (std::size_t ch = 0; ch < kChannels; ++ch) prepare_cpu_model(cpu->model[ch], model);
+            cpu->prewarmed = cpu->model;
             current_cpu_ = std::move(cpu);
             cpu_active_.store(current_cpu_.get(), std::memory_order_seq_cst);
             // Re-arm the dual-mono fast path for the new engine. The audio-thread
@@ -727,7 +737,7 @@ public:
     void process(audio::BufferView<float>& output,
                  const audio::BufferView<const float>& input,
                  midi::MidiBuffer&, midi::MidiBuffer&,
-                 const format::ProcessContext&) override {
+                 const format::ProcessContext& ctx) override {
         // NAM's decaying state (WaveNet dilation history, LSTM cell tails) generates
         // denormals; flushing them to zero for the whole callback avoids the CPU
         // stalls that show up as xruns in a real DAW. RAII-restored on return.
@@ -743,6 +753,15 @@ public:
         // — the retirement grace is then airtight, not timing-dependent. One atomic
         // op per block (not per sample): negligible on the audio thread.
         audio_epoch_.fetch_add(1, std::memory_order_seq_cst);
+
+        // A host reset (offline render start, a new take) means "start fresh". On
+        // the CPU engine the same input after a reset gives the same output as
+        // after prepare(), whatever was processed before; the GPU engine resets
+        // only its CPU-side state (see reset_stream_state()). A host may keep processing silence while
+        // stopped and reset rather than reactivate; without this the silence would
+        // leave the gate closed at the start of the render. A transport jump alone
+        // does not reset: with live input the stream never stopped.
+        if (ctx.reset_requested) reset_stream_state();
 
         const bool bypass = state().get_value(kBypass) >= 0.5f;
         const float mix = bypass ? 0.0f : state().get_value(kMix) / 100.0f;
@@ -878,6 +897,9 @@ private:
     // the audio thread loads a pointer to it.
     struct CpuEngine {
         std::array<nam::NamRuntime, kChannels> model{};
+        // The models as prewarmed, before any audio: a host reset copies these back
+        // (same buffer sizes, so the copy does not allocate).
+        std::array<nam::NamRuntime, kChannels> prewarmed{};
     };
 
     // Cabinet IR: one partitioned convolver per channel over the fixed internal
@@ -1111,6 +1133,53 @@ private:
         }
     }
 
+    // Return the gate, tone stack and DC blocker to their just-prepared state:
+    // gate open, filter histories cleared. Scalar stores only (RT-safe).
+    void reset_stream_filters() {
+        for (std::size_t ch = 0; ch < kChannels; ++ch) {
+            gate_[ch].reset();
+            for (auto& b : tone_[ch]) b.reset();
+            dc_[ch].reset();
+        }
+    }
+
+    // Audio thread, on a host reset. On the CPU engine, return every piece of
+    // stream state to what prepare() left, so the next block renders exactly as
+    // the first block after prepare(). Allocation-free: the CPU models are copy-assigned from the
+    // prewarmed snapshot into buffers of identical size, and everything else is a
+    // fill or a scalar store. The cost is one copy of the model's weights and
+    // history (a few hundred KB for a standard WaveNet).
+    //
+    // With the GPU engine active only the filters, the CPU models and the cabinet
+    // are reset: the re-block FIFOs and the GPU model history belong to blocks
+    // already in flight on the transport, and the reported latency must not move.
+    void reset_stream_state() {
+        reset_stream_filters();
+        if (CpuEngine* cpu = cpu_active_.load(std::memory_order_seq_cst)) {
+            cpu->model = cpu->prewarmed;
+            nam_diverged_ = false;
+        }
+        IrEngine* cur = ir_active_.load(std::memory_order_seq_cst);
+        IrEngine* prev = ir_prev_.load(std::memory_order_seq_cst);
+        for (std::size_t ch = 0; ch < kChannels; ++ch) {
+            if (cur) cur->conv[ch].reset();
+            if (prev && prev != cur) prev->conv[ch].reset();
+        }
+        if (gpu_active_.load(std::memory_order_seq_cst) != nullptr) return;
+        for (std::size_t ch = 0; ch < kChannels; ++ch) {
+            in_len_[ch] = 0;
+            std::fill(out_buf_[ch].begin(), out_buf_[ch].end(), 0.0f);
+            out_len_[ch] = kInternalBlock;   // primed: B zeros, as prepare() leaves it
+            out_host_len_[ch] = 0;
+            in_rs_[ch].reset();
+            out_rs_[ch].reset();
+            std::fill(dry_ring_[ch].begin(), dry_ring_[ch].end(), 0.0f);
+            dry_pos_[ch] = 0;
+            std::fill(cpu_extra_ring_[ch].begin(), cpu_extra_ring_[ch].end(), 0.0f);
+            cpu_extra_pos_[ch] = 0;
+        }
+    }
+
     // Retune the per-channel noise gate on a threshold change (block boundary).
     // Fast, alloc-free — safe to call every block; the cache skips the no-op case.
     void update_gate(float threshold_db) {
@@ -1272,7 +1341,7 @@ private:
             report.prepared &&
             report.eligibility == gpu_audio::GpuAudioEligibility::Eligible;
         stack->fallback_available = report.fallback_available;
-        stack->prepared_lead_blocks = report.prepared_lead_blocks;
+        stack->prepared_lead_blocks = nam::reported_lead_blocks(report);
         if (!stack->capability_ready || !stack->fallback_available) return nullptr;
 #endif
         return stack;
@@ -1328,16 +1397,22 @@ private:
         model_has_loudness_.store(has, std::memory_order_release);
     }
 
+    // Copy `model` into an inline CPU engine slot in the CPU tanh mode and settle
+    // it at its silence steady-state (no cold-start thump). Off the audio thread.
+    static void prepare_cpu_model(nam::NamRuntime& slot, const nam::NamRuntime& model) {
+        slot = model;
+        slot.set_tanh_mode(kCpuTanhMode);
+        slot.prewarm();
+    }
+
     // Worker-thread only. Publish a fresh inline CPU engine for `model`, retiring
     // the old one (freed one rebuild later).
     void rebuild_cpu_engine(const nam::NamRuntime& model) {
         cpu_active_.store(nullptr, std::memory_order_seq_cst);   // unpublish before retiring
         retire_engine(std::shared_ptr<void>(std::move(current_cpu_)));
         auto cpu = std::make_unique<CpuEngine>();
-        for (std::size_t ch = 0; ch < kChannels; ++ch) {
-            cpu->model[ch] = model;
-            cpu->model[ch].prewarm();   // silence steady-state — no cold-start thump
-        }
+        for (std::size_t ch = 0; ch < kChannels; ++ch) prepare_cpu_model(cpu->model[ch], model);
+        cpu->prewarmed = cpu->model;
         current_cpu_ = std::move(cpu);
         cpu_active_.store(current_cpu_.get(), std::memory_order_seq_cst);
     }
@@ -1352,6 +1427,7 @@ private:
             std::lock_guard<std::mutex> lock(model_mutex_);
             m = model_;
         }
+        m.set_tanh_mode(kCpuTanhMode);   // draw what the CPU engine plays
         TransferCurve curve{};
         if (loaded_ok_ && m.ok()) {
             constexpr int settle = 1024;
