@@ -101,3 +101,10 @@ runner and runs the test suite except `auval` and `pluginval`. Hosted runners
 have no usable GPU, so the GPU cases skip there; run the suite on an Apple
 Silicon Mac to exercise them. The workflow's single job is named `macos`, which
 is the status context a branch ruleset requires.
+
+`.github/workflows/review-verdict.yml` posts the `review-verdict` status on
+each pull request head from a pinned Shipyard rule. A head passes only after an
+approval from a reviewer listed in `.shipyard/config.toml`, and nothing carries
+over to a new head. Requiring `review-verdict` next to `macos` in the main
+ruleset lets the fleet steward merge an approved, green head directly; this
+repository has no merge queue.
