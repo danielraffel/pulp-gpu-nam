@@ -1,0 +1,25 @@
+# Shipyard settings this repository's base branch carries.
+
+[auto_merge]
+# Require a counted reviewer verdict on the exact head before a landing. The
+# pinned Shipyard rule only defaults this on for its own built-in repository
+# list, which does not include this repository, so it has to be set here or
+# the review-verdict status passes unreviewed heads.
+arm_requires_head_approval = true
+# Who may sign the fleet App's `verdict: APPROVE`: an approval posted through
+# ghapp counts only with a `reviewer: <name>` line naming one of these. This
+# list beats any host's reviewer-signers.json. `shipyard review-verdict` and
+# the `review-verdict` status read only this list, never a host file, and
+# refuse every App approval in a review-required repository that has none.
+reviewer_signers = ["pulp-review", "infra-review2"]
+# Only a scheduled reviewer pass may approve: an App APPROVE counts only when
+# its ghapp session stamp matches one of these globs (a HOLD from any session
+# still counts).
+reviewer_stamp_sessions = ["fleet-pass-reviewer-*"]
+
+[validation]
+# GPU NAM has no repository skill-sync or version-bump gates. Declare that
+# boundary explicitly so Shipyard does not mistake absent scripts for a valid
+# pass or require placeholder gates. GitHub Actions (`macos`) owns the
+# required CI check.
+pr_gates = false
