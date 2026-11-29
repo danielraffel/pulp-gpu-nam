@@ -120,3 +120,12 @@ Hashes are stored per platform, and each platform is compared only with itself.
 fuses multiply-adds that x86-64 without FMA rounds separately, and the exact
 mode calls each platform's libm. Running the check on a Mac uses the
 `darwin-arm64` hashes.
+
+## Continuous integration
+
+`.github/workflows/macos.yml` builds against the released Pulp and Vellum SDKs
+(versions and SHA-256 digests are pinned in the workflow) on a hosted macOS
+runner and runs the test suite except `auval` and `pluginval`. Hosted runners
+have no usable GPU, so the GPU cases skip there; run the suite on an Apple
+Silicon Mac to exercise them. The workflow's single job is named `macos`, which
+is the status context a branch ruleset requires.
