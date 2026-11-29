@@ -687,6 +687,44 @@ TEST_CASE("GPU NAM switches Engine CPU->GPU->CPU live at fixed latency", "[nam][
     proc.release();
 }
 
+// Invalidating the host surface must fail closed: the worker may not treat the
+// revoked lease as "never handed a surface" and rebuild a GPU stack on the
+// node's own device. Audio keeps flowing on the CPU engine.
+TEST_CASE("GPU NAM surface invalidation routes the CPU engine and builds no GPU stack",
+          "[nam][gpu][surface-lease]") {
+    constexpr std::size_t BLOCK = GpuNamProcessor::kInternalBlock;
+    constexpr double SR = 48000.0;
+
+    GpuNamProcessor proc;
+    pulp::state::StateStore store;
+    prepare_proc(proc, store, SR, BLOCK, /*engine=*/1.0f);
+    Driver d(proc, BLOCK, SR);
+    if (!pump_until(d, 150, 8, [&] { return proc.gpu_engine_active(); })) {
+        REQUIRE_FALSE(gpu_device_present());
+        WARN("GPU engine unavailable — skipping surface invalidation test.");
+        proc.release();
+        return;
+    }
+
+    proc.invalidate_gpu_surface();
+    REQUIRE_FALSE(proc.gpu_engine_active());
+    // Give the worker ample time to observe the lease change and act on it.
+    REQUIRE_FALSE(pump_until(d, 80, 8, [&] { return proc.gpu_engine_active(); }));
+    CHECK(proc.gpu_backend().empty());
+
+    double energy = 0.0;
+    for (int b = 0; b < 8; ++b) {
+        std::vector<float> in(BLOCK);
+        for (std::size_t i = 0; i < BLOCK; ++i)
+            in[i] = 0.5f * std::sin(0.06f * static_cast<float>(b * BLOCK + i));
+        const auto o = d.block_io(in, 0);
+        for (float v : o) { REQUIRE(std::isfinite(v)); energy += static_cast<double>(v) * v; }
+    }
+    REQUIRE(energy > 1e-4);   // CPU engine carries the audio
+    REQUIRE_FALSE(proc.gpu_engine_active());
+    proc.release();
+}
+
 #endif
 
 TEST_CASE("GPU NAM Engine=Auto resolves once at prepare and the choice takes effect",
