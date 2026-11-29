@@ -381,9 +381,14 @@ public:
         set_gpu_surface_lease(surface_lease_source_.lease());
     }
 
+    // Hands the worker the source's revoked lease rather than an empty one. An
+    // empty lease (generation 0) means "never handed a surface" and builds on
+    // the node's own device; the revoked lease keeps a nonzero generation with
+    // no surface, so the stack build fails closed and the CPU engine carries
+    // the audio until the host publishes a new surface.
     void invalidate_gpu_surface() {
         surface_lease_source_.invalidate();
-        set_gpu_surface_lease({});
+        set_gpu_surface_lease(surface_lease_source_.lease());
     }
 
     /// Legacy {worker-produced blocks, transport misses}. UI/main-thread only.
