@@ -1,11 +1,12 @@
 # Shipyard settings this repository's base branch carries.
 
 [auto_merge]
-# Require a counted reviewer verdict on the exact head before a landing. The
-# pinned Shipyard rule only defaults this on for its own built-in repository
-# list, which does not include this repository, so it has to be set here or
-# the review-verdict status passes unreviewed heads.
-arm_requires_head_approval = true
+# Require a counted reviewer verdict on the exact head before a landing, with
+# the same rule as Shipyard's built-in review-required repositories: the fleet
+# App's signed APPROVE counts and nothing carries to a new head. (Setting
+# arm_requires_head_approval instead selects the strict reviewer_identities
+# rule, under which no fleet approval ever counts.)
+fleet_review_required = true
 # Who may sign the fleet App's `verdict: APPROVE`: an approval posted through
 # ghapp counts only with a `reviewer: <name>` line naming one of these. This
 # list beats any host's reviewer-signers.json. `shipyard review-verdict` and

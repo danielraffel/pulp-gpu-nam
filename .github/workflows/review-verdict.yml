@@ -45,13 +45,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: danielraffel/Shipyard
-          # Shipyard v0.407.0: the same approval rule as v0.384.0 (an App APPROVE
-          # counts only from a session listed in `[auto_merge]
-          # reviewer_stamp_sessions`; a HOLD from any session still counts; the
-          # author's own approval never counts; nothing carries to a new head). The
-          # commit status is `pending`, not `failure`, while a head only awaits its
-          # reviewer; the job still fails until the head is allowed.
-          ref: 44721a9f214e7836073165f66aa7bd9d26ec014d
+          # Shipyard v0.438.0: reads `[auto_merge] fleet_review_required`, which
+          # gives this repository the built-in review-required rule (an App
+          # APPROVE counts only from a session listed in `reviewer_stamp_sessions`
+          # and signed by a listed `reviewer_signers` name; a HOLD from any session
+          # still counts; nothing carries to a new head). The commit status is
+          # `pending` while a head only awaits its reviewer.
+          ref: 8e54c93ce4cad259fd37779b05145c752ee5d1cd
           persist-credentials: false
       - name: Set up Python
         id: python
