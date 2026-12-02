@@ -11,7 +11,11 @@
 
 #include "gpu_nam_processor.hpp"  // pulls in BufferView + MidiBuffer via processor.hpp
 #include "gpu_nam_ui.hpp"
+#if defined(GPU_NAM_VELLUM_EDITOR)
+#include <vellum/view/screenshot.hpp>
+#else
 #include <pulp/view/screenshot.hpp>
+#endif
 
 #include <chrono>
 #include <cmath>
@@ -24,7 +28,8 @@
 
 int main(int argc, char** argv) {
     using namespace pulp;
-    using view::ScreenshotBackend;
+    namespace vw = pulp::examples::vw;
+    using vw::ScreenshotBackend;
 
     const char* out = "/tmp/gpu_nam_ui.png";
     bool want_gpu = false;
@@ -96,7 +101,7 @@ int main(int argc, char** argv) {
 
     ScreenshotBackend backend = ScreenshotBackend::skia;
     if (want_gpu) {
-        if (view::has_gpu_capture()) backend = ScreenshotBackend::gpu;
+        if (vw::has_gpu_capture()) backend = ScreenshotBackend::gpu;
         else std::printf("GPU NAM: --gpu requested but no GPU capture backend; "
                          "falling back to CPU raster.\n");
     }
@@ -107,7 +112,7 @@ int main(int argc, char** argv) {
             ui->show_settings(true);
             if (want_slim_info) ui->show_slim_info(true);
         }
-    const bool ok = view::render_to_file(*v, 600, 400, out, 2.0f, backend);
+    const bool ok = vw::render_to_file(*v, 600, 400, out, 2.0f, backend);
     std::printf("GPU NAM editor screenshot [%s]: %s -> %s\n",
                 backend == ScreenshotBackend::gpu ? "gpu" : "raster",
                 ok ? "OK" : "FAILED", out);

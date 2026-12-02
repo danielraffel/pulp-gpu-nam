@@ -97,6 +97,11 @@ set(GPU_NAM_EXPECTED_VELLUM_GPU_RUNTIME_VERSION "0.2.2" CACHE STRING "Exact inst
 set(GPU_NAM_EXPECTED_PULP_SOURCE_SHA "" CACHE STRING
     "Optional exact installed Pulp SDK source commit for validation")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/GpuNamSdkContract.cmake")
+# The view and canvas the editor is drawn with. An installed SDK whose UI comes
+# from Vellum replaces this below: there pulp::view is the whole UI umbrella
+# (design import, the scripted view and their dylibs), and the editor needs only
+# Vellum's view core, whose libraries the plug-in bundles already carry.
+set(GPU_NAM_EDITOR_VIEW_LIBS pulp::view pulp::canvas)
 if(NOT GPU_NAM_USE_INSTALLED_PULP)
     gpu_nam_validate_sdk_contract()
 endif()
@@ -125,11 +130,34 @@ if(GPU_NAM_USE_INSTALLED_PULP)
     # interchangeable. (find_package(... GLOBAL) promotes the imported targets to
     # global scope so they can be aliased.)
     foreach(_pulp_lib runtime audio format render gpu-audio signal
-                      view canvas view-core view-script)
+                      view canvas view-core view-script vellum)
         if(TARGET Pulp::${_pulp_lib} AND NOT TARGET pulp::${_pulp_lib})
             add_library(pulp::${_pulp_lib} ALIAS Pulp::${_pulp_lib})
         endif()
     endforeach()
+
+    # An SDK whose UI comes from Vellum serves pulp::view from Vellum and gives
+    # format::Processor no view hook. The editor is then built on Vellum's view
+    # and opened through pulp::vellum::ViewProcessor<> (GPU_NAM_VELLUM_EDITOR).
+    # Every translation unit that includes the processor sees that base, so the
+    # definition and the Vellum integration apply to the whole build.
+    if(PULP_SDK_UI_FROM_VELLUM)
+        if(NOT TARGET pulp::vellum)
+            message(FATAL_ERROR
+                "GPU NAM: this Pulp SDK serves its UI from Vellum but exports no "
+                "Pulp::vellum, which the editor needs (ViewProcessor<>)")
+        endif()
+        if(NOT TARGET Vellum::MirrorView_core)
+            message(FATAL_ERROR
+                "GPU NAM: the Vellum SDK exports no Vellum::MirrorView_core, the "
+                "view and canvas the editor is drawn with")
+        endif()
+        set(GPU_NAM_VELLUM_EDITOR ON)
+        set(GPU_NAM_EDITOR_VIEW_LIBS Vellum::MirrorView_core)
+        add_compile_definitions(GPU_NAM_VELLUM_EDITOR=1)
+        link_libraries(pulp::vellum)
+        message(STATUS "GPU NAM: editor built on Vellum's view (this SDK serves its UI from Vellum)")
+    endif()
 
     # GPU NAM's engine needs the SDK's GPU stack. A Pulp SDK built without GPU
     # (no pulp::render / pulp::gpu-audio) would otherwise configure "successfully"

@@ -9,7 +9,11 @@
 #include "gpu_nam_ui.hpp"
 
 #include <pulp/state/store.hpp>
+#if defined(GPU_NAM_VELLUM_EDITOR)
+#include <vellum/view/screenshot.hpp>
+#else
 #include <pulp/view/screenshot.hpp>
+#endif
 
 #include <atomic>
 #include <string>
@@ -56,7 +60,7 @@ public:
 };
 
 void paint_once(GpuNamUi& ui) {
-    auto res = view::capture_view(ui, 600, 400, 1.0f, view::ScreenshotBackend::skia);
+    auto res = vw::capture_view(ui, 600, 400, 1.0f, vw::ScreenshotBackend::skia);
     INFO("capture reason: " << res.reason);
     REQUIRE(res.ok);
 }
@@ -67,11 +71,11 @@ void drive_input(GpuNamUi& ui) {
     ui.on_mouse_down(c);
     ui.on_mouse_drag({c.x, c.y - 120.0f});
     ui.on_mouse_up({c.x, c.y - 120.0f});
-    ui.on_mouse_event({.position = c, .is_down = true, .phase = view::MousePhase::press});
-    ui.on_mouse_event({.position = c, .phase = view::MousePhase::release});
+    ui.on_mouse_event({.position = c, .is_down = true, .phase = vw::MousePhase::press});
+    ui.on_mouse_event({.position = c, .phase = vw::MousePhase::release});
     ui.show_settings(true);
-    (void)ui.on_key_event({view::KeyCode::enter, 0, true, false});
-    (void)ui.on_key_event({view::KeyCode::space, 0, true, false});
+    (void)ui.on_key_event({vw::KeyCode::enter, 0, true, false});
+    (void)ui.on_key_event({vw::KeyCode::space, 0, true, false});
 }
 
 }  // namespace

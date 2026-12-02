@@ -21,10 +21,20 @@
 #include "output_calibration.hpp"  // nam::OutputMode / output_mode_from_param
 #include <pulp/state/parameter_edit.hpp>
 #include <pulp/state/store.hpp>
+// The editor is written against one view layer at a time: Pulp's own on an SDK
+// that keeps it, Vellum's on an SDK whose UI comes from Vellum
+// (GPU_NAM_VELLUM_EDITOR, set by the build). The two expose the same calls.
+#if defined(GPU_NAM_VELLUM_EDITOR)
+#include <vellum/view/view.hpp>
+#include <vellum/view/file_chooser.hpp>
+#include <vellum/canvas/canvas.hpp>
+#include <vellum/canvas/bundled_fonts.hpp>
+#else
 #include <pulp/view/view.hpp>
 #include <pulp/view/file_chooser.hpp>
 #include <pulp/canvas/canvas.hpp>
 #include <pulp/canvas/bundled_fonts.hpp>
+#endif
 #if __has_include(<pulp/format/editor_owner.hpp>)
 #include <pulp/format/editor_owner.hpp>
 #define GPU_NAM_HAS_EDITOR_OWNER_OBSERVER 1
@@ -45,8 +55,13 @@
 
 namespace pulp::examples {
 
+#if defined(GPU_NAM_VELLUM_EDITOR)
+namespace cv = ::vellum::canvas;
+namespace vw = ::vellum::view;
+#else
 namespace cv = pulp::canvas;
 namespace vw = pulp::view;
+#endif
 
 // NAM's mLayoutFunc geometry, in its 600×400 design space (all values in design
 // units; the view scales uniformly to the host window). Derived independently

@@ -86,7 +86,14 @@
 #include "gpu_nam_editor_model.hpp"
 #include "gpu_nam_paths.hpp"
 
+#if defined(GPU_NAM_VELLUM_EDITOR)
+// An SDK whose UI comes from Vellum declares no view hook on format::Processor;
+// ViewProcessor<> carries create_view()/on_view_closed() over Vellum's view and
+// opens the editor through editor_factory() in every format.
+#include <pulp/vellum/view_processor.hpp>
+#else
 namespace pulp::view { class View; }
+#endif
 
 namespace pulp::examples {
 
@@ -106,7 +113,15 @@ using TransferCurve = std::array<float, kCurvePoints>;
 // Path / resource resolution (default model, installed sample content, UI assets)
 // lives in gpu_nam_paths.hpp, shared with the editor's file choosers.
 
-class GpuNamProcessor : public format::Processor, public GpuNamEditorModel {
+#if defined(GPU_NAM_VELLUM_EDITOR)
+using GpuNamProcessorBase = pulp::vellum::ViewProcessor<format::Processor>;
+using GpuNamEditorView = ::vellum::view::View;
+#else
+using GpuNamProcessorBase = format::Processor;
+using GpuNamEditorView = view::View;
+#endif
+
+class GpuNamProcessor : public GpuNamProcessorBase, public GpuNamEditorModel {
 public:
     // Fixed engine block. The GPU NAM forward is prepared at this size, so an
     // internal re-blocking FIFO chunks the host stream (variable, often smaller)
@@ -512,12 +527,12 @@ public:
     }
 
     /// Native GPU front-end.
-    std::unique_ptr<view::View> create_view() override;
+    std::unique_ptr<GpuNamEditorView> create_view() override;
     /// Detaches the editor from this processor. The host may keep painting the
     /// view after the processor is destroyed (a standalone window closes, then
     /// a queued display-link frame arrives), so the view must stop borrowing it
     /// here, while it is still alive.
-    void on_view_closed(view::View& view) override;
+    void on_view_closed(GpuNamEditorView& view) override;
 
     format::ViewSize view_size() const override {
         // NeuralAmpModelerPlugin's window aspect (its Background art is 600×400).
