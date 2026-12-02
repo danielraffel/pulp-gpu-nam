@@ -11,9 +11,11 @@
 #include "gpu_nam_ui.hpp"
 
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <new>
 #include <string>
 
 using namespace pulp;
@@ -211,4 +213,58 @@ TEST_CASE("GPU NAM settings shows a Slim selector only for a multi-variant model
     CHECK_FALSE(ui.slim_info_open_for_test());
     proc->release();
     std::filesystem::remove(path);
+}
+
+// A standalone window destroys its processor from the close callback, and the
+// display link can still deliver one more frame for the editor that borrowed it.
+// The settings page locks the processor's model mutex, so painting it against a
+// destroyed processor makes std::mutex::lock throw (pthread EINVAL) and the app
+// aborts. The processor's storage is zeroed after destruction so that a missing
+// detach fails the same way on every run instead of depending on the allocator.
+TEST_CASE("GPU NAM editor paints safely after its processor is destroyed",
+          "[nam][ui][lifetime]") {
+    state::StateStore store;
+    void* storage = ::operator new(sizeof(GpuNamProcessor),
+                                   std::align_val_t{alignof(GpuNamProcessor)});
+    auto* proc = new (storage) GpuNamProcessor();
+    proc->set_state_store(&store);
+    proc->define_parameters(store);
+    format::PrepareContext ctx;
+    ctx.sample_rate = 48000.0;
+    ctx.max_buffer_size = 512;
+    ctx.input_channels = 2;
+    ctx.output_channels = 2;
+    proc->prepare(ctx);
+
+    auto v = proc->create_view();
+    auto& ui = as_ui(*v);
+    ui.set_bounds({0.0f, 0.0f, 600.0f, 400.0f});
+    ui.show_settings(true);
+    const auto before = view::capture_view(*v, 600, 400, 1.0f, view::ScreenshotBackend::skia);
+    INFO("capture reason: " << before.reason);
+    REQUIRE(before.ok);
+
+    // Host close order: on_view_closed while the processor lives, then destroy it.
+    proc->on_view_closed(*v);
+    CHECK(ui.detached_from_processor());
+    proc->release();
+    proc->~GpuNamProcessor();
+    std::memset(storage, 0, sizeof(GpuNamProcessor));
+
+    // A queued frame, even one that finds settings reopened, must not reach the
+    // dead processor's mutexes, and input must not reach the store or processor.
+    ui.show_settings(true);
+    view::CaptureResult after;
+    REQUIRE_NOTHROW(after = view::capture_view(*v, 600, 400, 1.0f,
+                                               view::ScreenshotBackend::skia));
+    CHECK(after.ok);
+    const float gain = store.get_value(kInputGain);
+    const view::Point c = ui.knob_center_for_test(0);
+    ui.on_mouse_down(c);
+    ui.on_mouse_drag({c.x, c.y - 120.0f});
+    ui.on_mouse_up({c.x, c.y - 120.0f});
+    CHECK(store.get_value(kInputGain) == gain);
+
+    v.reset();
+    ::operator delete(storage, std::align_val_t{alignof(GpuNamProcessor)});
 }

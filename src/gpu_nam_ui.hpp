@@ -25,6 +25,12 @@
 #include <pulp/view/file_chooser.hpp>
 #include <pulp/canvas/canvas.hpp>
 #include <pulp/canvas/bundled_fonts.hpp>
+#if __has_include(<pulp/format/editor_owner.hpp>)
+#include <pulp/format/editor_owner.hpp>
+#define GPU_NAM_HAS_EDITOR_OWNER_OBSERVER 1
+#else
+#define GPU_NAM_HAS_EDITOR_OWNER_OBSERVER 0
+#endif
 
 #include <algorithm>
 #include <array>
@@ -85,7 +91,17 @@ struct GnColors {
     cv::Color overlay    = cv::Color::rgba8(12, 12, 14);
 };
 
-class GpuNamUi : public vw::View {
+// The editor borrows its processor and parameter store. A host may keep the
+// view, and keep painting it, after the instance is gone: a standalone window
+// destroys its processor from the close callback while the display link can
+// still deliver a frame, and some plug-in hosts dispose the instance before the
+// editor. Once detached, the editor draws only its static face and ignores
+// input, so nothing reaches the processor's mutexes or the store again.
+class GpuNamUi : public vw::View
+#if GPU_NAM_HAS_EDITOR_OWNER_OBSERVER
+    , public pulp::format::EditorOwnerObserver
+#endif
+{
 public:
     GpuNamUi(pulp::state::StateStore& store,
              pulp::examples::GpuNamProcessor& proc)
@@ -101,6 +117,31 @@ public:
         set_requires_gpu_host(true);
     }
 
+    // Stop borrowing the processor and store. Called by
+    // GpuNamProcessor::on_view_closed while both are still alive, so an
+    // in-flight knob gesture is closed cleanly. Idempotent.
+    void detach_from_processor() {
+        if (detached_) return;
+        if (active_knob_ >= 0) { edit_.finish(); active_knob_ = -1; }
+        pointer_down_ = false;
+        show_settings(false);
+        detached_ = true;
+    }
+    bool detached_from_processor() const { return detached_; }
+
+#if GPU_NAM_HAS_EDITOR_OWNER_OBSERVER
+    // The instance is already gone here, so nothing may touch the store. A
+    // gesture still open at this point cannot be ended against it.
+    void on_owner_released() override {
+        active_knob_ = -1;
+        pointer_down_ = false;
+        show_settings_ = false;
+        show_slim_info_ = false;
+        settings_focus_index_ = -1;
+        detached_ = true;
+    }
+#endif
+
     void paint(cv::Canvas& canvas) override {
         compute_transform();
         // Letterbox fill behind the fixed-aspect design surface.
@@ -108,6 +149,7 @@ public:
         canvas.fill_rect(0, 0, local_bounds().width, local_bounds().height);
 
         paint_background(canvas);
+        if (detached_) return;  // static face only; no repaint loop
         paint_title(canvas);
         paint_meters(canvas);
         paint_knobs(canvas);
@@ -119,6 +161,7 @@ public:
     }
 
     void on_mouse_event(const vw::MouseEvent& e) override {
+        if (detached_) return;
         switch (e.phase) {
             case vw::MousePhase::press:   pointer_press(e.position); break;
             case vw::MousePhase::drag:    pointer_move(e.position); break;
@@ -129,9 +172,9 @@ public:
                 break;
         }
     }
-    void on_mouse_down(vw::Point p) override { pointer_press(p); }
-    void on_mouse_drag(vw::Point p) override { pointer_move(p); }
-    void on_mouse_up(vw::Point) override { pointer_release(); }
+    void on_mouse_down(vw::Point p) override { if (!detached_) pointer_press(p); }
+    void on_mouse_drag(vw::Point p) override { if (!detached_) pointer_move(p); }
+    void on_mouse_up(vw::Point) override { if (!detached_) pointer_release(); }
 
     // Open/close the settings overlay programmatically (screenshots, tests).
     void show_settings(bool on) {
@@ -178,7 +221,7 @@ public:
     int settings_focus_index_for_test() const { return settings_focus_index_; }
 
     bool on_key_event(const vw::KeyEvent& event) override {
-        if (!event.is_down) return false;
+        if (detached_ || !event.is_down) return false;
         if (show_settings_ && event.key == vw::KeyCode::escape) {
             close_settings();
             return true;
@@ -908,6 +951,7 @@ private:
     float drag_start_y_ = 0.0f, drag_start_frac_ = 0.0f;
     bool pointer_down_ = false;
     bool show_settings_ = false;
+    bool detached_ = false;                    // processor/store no longer borrowed
     bool show_slim_info_ = false;              // slim-size info popover toggled open
     int settings_focus_index_ = -1;
     vw::Rect settings_engine_cpu_{}, settings_engine_gpu_{}, settings_bypass_{},

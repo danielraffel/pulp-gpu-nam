@@ -527,6 +527,11 @@ public:
 
     /// Native GPU front-end.
     std::unique_ptr<view::View> create_view() override;
+    /// Detaches the editor from this processor. The host may keep painting the
+    /// view after the processor is destroyed (a standalone window closes, then
+    /// a queued display-link frame arrives), so the view must stop borrowing it
+    /// here, while it is still alive.
+    void on_view_closed(view::View& view) override;
 
     format::ViewSize view_size() const override {
         // NeuralAmpModelerPlugin's window aspect (its Background art is 600×400).
