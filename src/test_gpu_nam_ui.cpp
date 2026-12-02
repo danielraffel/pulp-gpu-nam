@@ -17,6 +17,8 @@
 #include <memory>
 #include <new>
 #include <string>
+#include <sys/mman.h>
+#include <unistd.h>
 
 using namespace pulp;
 using namespace pulp::examples;
@@ -37,6 +39,75 @@ std::unique_ptr<GpuNamProcessor> make_prepared(state::StateStore& store) {
 }
 
 GpuNamUi& as_ui(view::View& v) { return dynamic_cast<GpuNamUi&>(v); }
+
+// Retain zeroed storage after destruction so a stale mutex read fails
+// deterministically. Both allocation and object lifetime unwind on REQUIRE.
+struct PlacementProcessor {
+    struct FreeStorage {
+        void operator()(void* p) const {
+            ::operator delete(p, std::align_val_t{alignof(GpuNamProcessor)});
+        }
+    };
+    struct DestroyProcessor {
+        void operator()(GpuNamProcessor* p) const {
+            p->release();
+            p->~GpuNamProcessor();
+        }
+    };
+    std::unique_ptr<void, FreeStorage> storage{
+        ::operator new(sizeof(GpuNamProcessor), std::align_val_t{alignof(GpuNamProcessor)})};
+    std::unique_ptr<GpuNamProcessor, DestroyProcessor> proc{
+        new (storage.get()) GpuNamProcessor()};
+
+    void destroy() {
+        proc.reset();
+        std::memset(storage.get(), 0, sizeof(GpuNamProcessor));
+    }
+};
+
+// The SDK itself need not be ASan-instrumented: make a retired store unreadable
+// so even an out-of-line SDK call from an editor destructor exposes a stale use.
+struct ProtectedStore {
+    struct Unmap {
+        std::size_t size;
+        void operator()(void* p) const { munmap(p, size); }
+    };
+    struct Destroy {
+        void operator()(state::StateStore* p) const { p->~StateStore(); }
+    };
+    static std::size_t mapping_size() {
+        const auto page = static_cast<std::size_t>(getpagesize());
+        return ((sizeof(state::StateStore) + page - 1) / page) * page;
+    }
+    static void* allocate() {
+        void* p = mmap(nullptr, mapping_size(), PROT_READ | PROT_WRITE,
+                       MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (p == MAP_FAILED) throw std::bad_alloc();
+        return p;
+    }
+    std::unique_ptr<void, Unmap> storage{allocate(), Unmap{mapping_size()}};
+    std::unique_ptr<state::StateStore, Destroy> store{
+        new (storage.get()) state::StateStore()};
+    void retire() {
+        store.reset();
+        REQUIRE(mprotect(storage.get(), mapping_size(), PROT_NONE) == 0);
+    }
+};
+
+void detached_input(GpuNamUi& ui) {
+    ui.show_settings(false);  // Do not let the settings overlay swallow the drag.
+    const auto c = ui.knob_center_for_test(0);
+    ui.on_mouse_down(c);
+    ui.on_mouse_drag({c.x, c.y - 120.0f});
+    ui.on_mouse_up({c.x, c.y - 120.0f});
+    ui.on_mouse_event({.position = c, .is_down = true, .phase = view::MousePhase::press});
+    ui.on_mouse_event({.position = {c.x, c.y - 120.0f}, .is_down = true,
+                       .phase = view::MousePhase::drag});
+    ui.on_mouse_event({.position = c, .phase = view::MousePhase::release});
+    ui.show_settings(true);
+    CHECK_FALSE(ui.on_key_event({view::KeyCode::enter, 0, true, false}));
+    CHECK_FALSE(ui.on_key_event({view::KeyCode::space, 0, true, false}));
+}
 
 }  // namespace
 
@@ -215,27 +286,23 @@ TEST_CASE("GPU NAM settings shows a Slim selector only for a multi-variant model
     std::filesystem::remove(path);
 }
 
-// A standalone window destroys its processor from the close callback, and the
-// display link can still deliver one more frame for the editor that borrowed it.
-// The settings page locks the processor's model mutex, so painting it against a
-// destroyed processor makes std::mutex::lock throw (pthread EINVAL) and the app
-// aborts. The processor's storage is zeroed after destruction so that a missing
-// detach fails the same way on every run instead of depending on the allocator.
+// A standalone window destroys its processor from the close callback, while
+// its host may retain the editor and deliver another display-link frame.
 TEST_CASE("GPU NAM editor paints safely after its processor is destroyed",
           "[nam][ui][lifetime]") {
-    state::StateStore store;
-    void* storage = ::operator new(sizeof(GpuNamProcessor),
-                                   std::align_val_t{alignof(GpuNamProcessor)});
-    auto* proc = new (storage) GpuNamProcessor();
-    proc->set_state_store(&store);
-    proc->define_parameters(store);
+    int begins = 0;
+    int ends = 0;
+    auto store = std::make_unique<state::StateStore>();
+    PlacementProcessor holder;
+    auto* proc = holder.proc.get();
+    proc->set_state_store(store.get());
+    proc->define_parameters(*store);
     format::PrepareContext ctx;
     ctx.sample_rate = 48000.0;
     ctx.max_buffer_size = 512;
     ctx.input_channels = 2;
     ctx.output_channels = 2;
     proc->prepare(ctx);
-
     auto v = proc->create_view();
     auto& ui = as_ui(*v);
     ui.set_bounds({0.0f, 0.0f, 600.0f, 400.0f});
@@ -243,28 +310,118 @@ TEST_CASE("GPU NAM editor paints safely after its processor is destroyed",
     const auto before = view::capture_view(*v, 600, 400, 1.0f, view::ScreenshotBackend::skia);
     INFO("capture reason: " << before.reason);
     REQUIRE(before.ok);
-
-    // Host close order: on_view_closed while the processor lives, then destroy it.
+    ui.show_settings(false);
+    store->set_gesture_callbacks([&](state::ParamID) { ++begins; },
+                                 [&](state::ParamID) { ++ends; });
+    const auto c = ui.knob_center_for_test(0);
+    ui.on_mouse_down(c);
+    REQUIRE(store->open_gesture_count() == 1);
+    ui.on_mouse_drag({c.x, c.y - 40.0f});
     proc->on_view_closed(*v);
     CHECK(ui.detached_from_processor());
-    proc->release();
-    proc->~GpuNamProcessor();
-    std::memset(storage, 0, sizeof(GpuNamProcessor));
-
-    // A queued frame, even one that finds settings reopened, must not reach the
-    // dead processor's mutexes, and input must not reach the store or processor.
-    ui.show_settings(true);
+    CHECK_FALSE(ui.wants_continuous_repaint());
+    CHECK(begins == 1);
+    CHECK(ends == 1);
+    CHECK(store->open_gesture_count() == 0);
+    proc->on_view_closed(*v);  // repeated close and release must not end twice
+    ui.on_mouse_up(c);
+    CHECK(ends == 1);
+    const float gain = store->get_value(kInputGain);
+    store->set_value(kEngine, 1.0f);  // focused CPU activation would change it
+    holder.destroy();
+    detached_input(ui);
+    CHECK(store->get_value(kInputGain) == gain);
+    CHECK(store->get_value(kEngine) == 1.0f);
+    CHECK(begins == 1);
+    CHECK(ends == 1);
     view::CaptureResult after;
-    REQUIRE_NOTHROW(after = view::capture_view(*v, 600, 400, 1.0f,
-                                               view::ScreenshotBackend::skia));
+    REQUIRE_NOTHROW(after = view::capture_view(*v, 600, 400, 1.0f, view::ScreenshotBackend::skia));
     CHECK(after.ok);
-    const float gain = store.get_value(kInputGain);
-    const view::Point c = ui.knob_center_for_test(0);
-    ui.on_mouse_down(c);
-    ui.on_mouse_drag({c.x, c.y - 120.0f});
-    ui.on_mouse_up({c.x, c.y - 120.0f});
-    CHECK(store.get_value(kInputGain) == gain);
-
+    store.reset();
+    detached_input(ui);
+    REQUIRE_NOTHROW(after = view::capture_view(*v, 600, 400, 1.0f, view::ScreenshotBackend::skia));
+    CHECK(after.ok);
     v.reset();
-    ::operator delete(storage, std::align_val_t{alignof(GpuNamProcessor)});
+    CHECK(ends == 1);
+}
+
+#if GPU_NAM_HAS_EDITOR_OWNER_OBSERVER
+TEST_CASE("GPU NAM editor owner release detaches without a close callback",
+          "[nam][ui][lifetime][owner-observer]") {
+    int ends = 0;
+    ProtectedStore guarded_store;
+    auto* store = guarded_store.store.get();
+    PlacementProcessor holder;
+    auto* proc = holder.proc.get();
+    proc->set_state_store(store);
+    proc->define_parameters(*store);
+    auto v = proc->create_view();
+    auto& ui = as_ui(*v);
+    ui.set_bounds({0.0f, 0.0f, 600.0f, 400.0f});
+    ui.show_settings(true);
+    REQUIRE(view::capture_view(*v, 600, 400, 1.0f, view::ScreenshotBackend::skia).ok);
+    ui.show_settings(false);
+    store->set_gesture_callbacks({}, [&](state::ParamID) { ++ends; });
+    ui.on_mouse_down(ui.knob_center_for_test(0));
+    REQUIRE(store->open_gesture_count() == 1);
+    auto* observer = dynamic_cast<format::EditorOwnerObserver*>(v.get());
+    REQUIRE(observer);
+    // The SDK delivers this notification AFTER the instance is gone. No close
+    // callback and no gesture end can run against the retired store.
+    holder.destroy();
+    guarded_store.retire();
+    observer->on_owner_released();
+    CHECK(ui.detached_from_processor());
+    CHECK_FALSE(ui.wants_continuous_repaint());
+    detached_input(ui);
+    view::CaptureResult after;
+    REQUIRE_NOTHROW(after = view::capture_view(*v, 600, 400, 1.0f, view::ScreenshotBackend::skia));
+    CHECK(after.ok);
+    observer->on_owner_released();
+    v.reset();
+    CHECK(ends == 0);
+}
+#endif
+
+TEST_CASE("GPU NAM file completions respect editor and processor lifetime",
+          "[nam][ui][lifetime][chooser]") {
+    struct TempModel {
+        std::filesystem::path path = std::filesystem::temp_directory_path() / "gpu_nam_chooser_lifetime.nam";
+        ~TempModel() { std::error_code ec; std::filesystem::remove(path, ec); }
+    } model;
+    std::ofstream(model.path) << ui_slim_container();
+    state::StateStore store;
+    PlacementProcessor holder;
+    auto* proc = holder.proc.get();
+    proc->set_state_store(&store);
+    proc->define_parameters(store);
+    auto v = proc->create_view();
+    auto& ui = as_ui(*v);
+    auto load_model = ui.file_completion(true);
+    auto load_ir = ui.file_completion(false);
+    // Positive control: this is the actual completion used by the native picker.
+    load_model({model.path.string()});
+    REQUIRE(proc->user_model_loaded());
+    proc->clear_model();
+    REQUIRE_FALSE(proc->user_model_loaded());
+    SECTION("closed editor suppresses completion while its processor lives") {
+        proc->on_view_closed(*v);
+        load_model({model.path.string()});
+        CHECK_FALSE(proc->user_model_loaded());
+    }
+    SECTION("destroyed editor suppresses completion while its processor lives") {
+        v.reset();
+        load_model({model.path.string()});
+        CHECK_FALSE(proc->user_model_loaded());
+    }
+    SECTION("processor can retire before the owner-release notification") {
+        holder.destroy();
+        REQUIRE_NOTHROW(load_model({model.path.string()}));
+        REQUIRE_NOTHROW(load_ir({model.path.string()}));
+    }
+    // Completion objects can also outlive both parties, for either file slot.
+    v.reset();
+    holder.destroy();
+    REQUIRE_NOTHROW(load_model({model.path.string()}));
+    REQUIRE_NOTHROW(load_ir({model.path.string()}));
 }
