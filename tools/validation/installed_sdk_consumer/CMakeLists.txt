@@ -14,4 +14,8 @@ if(NOT TARGET VellumGpuRuntime::DeviceApi OR NOT TARGET VellumGpuRuntime::Device
   message(FATAL_ERROR "the installed Vellum GPU runtime targets are incomplete")
 endif()
 add_executable(gpu_nam_installed_sdk_consumer main.cpp)
-target_link_libraries(gpu_nam_installed_sdk_consumer PRIVATE Pulp::gpu-audio Vellum::Graphics VellumGpuRuntime::DeviceApi VellumGpuRuntime::Device)
+# The GPU runtime reaches the consumer through Pulp::gpu-audio only. In an SDK
+# whose UI comes from Vellum that target is backed by Vellum's provider library,
+# and linking VellumGpuRuntime::Device beside it would put a second GPU device
+# layer in the binary, which Pulp refuses.
+target_link_libraries(gpu_nam_installed_sdk_consumer PRIVATE Pulp::gpu-audio Vellum::Graphics)

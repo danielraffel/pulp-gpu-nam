@@ -460,11 +460,7 @@ if(TARGET pulp::render AND TARGET pulp::gpu-audio)
     # Headless editor screenshot. macOS-only dev tool (Skia raster capture).
     # It is required on macOS: a missing view target is a broken SDK, and
     # skipping the tool would hide that.
-    if(APPLE AND NOT TARGET pulp::view)
-        message(FATAL_ERROR
-            "GPU NAM: the Pulp SDK exports no pulp::view, which the editor, "
-            "gpu-nam-shot and gpu-nam-ui-test need")
-    endif()
+    gpu_nam_require_editor_view()
     if(APPLE)
         add_executable(gpu-nam-shot screenshot.cpp gpu_nam_view.cpp
                        ${_gpu_nam_experimental_sources})
