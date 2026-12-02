@@ -150,7 +150,29 @@ public:
     // this fraction of one internal block's real-time budget.
     static constexpr double kAutoGpuBudgetFraction = 0.5;
 
-    ~GpuNamProcessor() override { stop_worker(); }
+    ~GpuNamProcessor() override {
+        // Serialize an already-running file completion with retirement. A
+        // completion queued after retirement cannot borrow this processor.
+        {
+            std::lock_guard<std::mutex> lock(editor_load_owner_->mutex);
+            editor_load_owner_->processor = nullptr;
+        }
+        stop_worker();
+    }
+
+    std::function<void(std::vector<std::string>)> editor_file_completion(
+        bool model, std::weak_ptr<void> editor_alive) {
+        return [owner = std::weak_ptr<EditorLoadOwner>(editor_load_owner_),
+                editor_alive, model](std::vector<std::string> paths) {
+            if (paths.empty() || editor_alive.expired()) return;
+            auto state = owner.lock();
+            if (!state) return;
+            std::lock_guard<std::mutex> lock(state->mutex);
+            if (!state->processor) return;
+            if (model) state->processor->load_model(paths.front());
+            else state->processor->load_ir(paths.front());
+        };
+    }
 
     format::PluginDescriptor descriptor() const override {
         return {
@@ -527,6 +549,11 @@ public:
 
     /// Native GPU front-end.
     std::unique_ptr<view::View> create_view() override;
+    /// Detaches the editor from this processor. The host may keep painting the
+    /// view after the processor is destroyed (a standalone window closes, then
+    /// a queued display-link frame arrives), so the view must stop borrowing it
+    /// here, while it is still alive.
+    void on_view_closed(view::View& view) override;
 
     format::ViewSize view_size() const override {
         // NeuralAmpModelerPlugin's window aspect (its Background art is 600×400).
@@ -924,6 +951,14 @@ public:
     }
 
 private:
+    struct EditorLoadOwner {
+        explicit EditorLoadOwner(GpuNamProcessor* p) : processor(p) {}
+        std::mutex mutex;
+        GpuNamProcessor* processor;
+    };
+    std::shared_ptr<EditorLoadOwner> editor_load_owner_ =
+        std::make_shared<EditorLoadOwner>(this);
+
     static constexpr std::size_t kChannels = 2;
 
     // The inline CPU engine: one NAM oracle per channel (WaveNet A1/A2, ConvNet,

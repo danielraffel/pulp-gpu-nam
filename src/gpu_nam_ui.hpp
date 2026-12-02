@@ -25,12 +25,19 @@
 #include <pulp/view/file_chooser.hpp>
 #include <pulp/canvas/canvas.hpp>
 #include <pulp/canvas/bundled_fonts.hpp>
+#if __has_include(<pulp/format/editor_owner.hpp>)
+#include <pulp/format/editor_owner.hpp>
+#define GPU_NAM_HAS_EDITOR_OWNER_OBSERVER 1
+#else
+#define GPU_NAM_HAS_EDITOR_OWNER_OBSERVER 0
+#endif
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -85,11 +92,21 @@ struct GnColors {
     cv::Color overlay    = cv::Color::rgba8(12, 12, 14);
 };
 
-class GpuNamUi : public vw::View {
+// The editor borrows its processor and parameter store. A host may keep the
+// view, and keep painting it, after the instance is gone: a standalone window
+// destroys its processor from the close callback while the display link can
+// still deliver a frame, and some plug-in hosts dispose the instance before the
+// editor. Once detached, the editor draws only its static face and ignores
+// input, so nothing reaches the processor's mutexes or the store again.
+class GpuNamUi : public vw::View
+#if GPU_NAM_HAS_EDITOR_OWNER_OBSERVER
+    , public pulp::format::EditorOwnerObserver
+#endif
+{
 public:
     GpuNamUi(pulp::state::StateStore& store,
              pulp::examples::GpuNamProcessor& proc)
-        : store_(store), proc_(proc), edit_(store) {
+        : store_(store), proc_(proc) {
         asset_dir_ = gpu_nam_asset_dir();
         ensure_fonts();
         // This editor is a custom-painted surface, so it has no child View
@@ -101,6 +118,43 @@ public:
         set_requires_gpu_host(true);
     }
 
+    ~GpuNamUi() override {
+        invalidate_chooser_callbacks();
+        if (!detached_) finish_knob_gesture();
+    }
+
+    // Stop borrowing the processor and store. Called by
+    // GpuNamProcessor::on_view_closed while both are still alive, so an
+    // in-flight knob gesture is closed cleanly. Idempotent.
+    void detach_from_processor() {
+        if (detached_) return;
+        finish_knob_gesture();
+        pointer_down_ = false;
+        show_settings(false);
+        set_continuous_repaint(false);
+        invalidate_chooser_callbacks();
+        detached_ = true;
+    }
+    bool detached_from_processor() const { return detached_; }
+    vw::FileChooser::ResultCallback file_completion(bool model) {
+        return proc_.editor_file_completion(model, chooser_lifetime_);
+    }
+
+#if GPU_NAM_HAS_EDITOR_OWNER_OBSERVER
+    // The instance is already gone here, so nothing may touch the store. A
+    // gesture still open at this point cannot be ended against it.
+    void on_owner_released() override {
+        active_knob_ = -1;
+        pointer_down_ = false;
+        show_settings_ = false;
+        show_slim_info_ = false;
+        settings_focus_index_ = -1;
+        set_continuous_repaint(false);
+        invalidate_chooser_callbacks();
+        detached_ = true;
+    }
+#endif
+
     void paint(cv::Canvas& canvas) override {
         compute_transform();
         // Letterbox fill behind the fixed-aspect design surface.
@@ -108,6 +162,7 @@ public:
         canvas.fill_rect(0, 0, local_bounds().width, local_bounds().height);
 
         paint_background(canvas);
+        if (detached_) return;  // static face only; no repaint loop
         paint_title(canvas);
         paint_meters(canvas);
         paint_knobs(canvas);
@@ -119,6 +174,7 @@ public:
     }
 
     void on_mouse_event(const vw::MouseEvent& e) override {
+        if (detached_) return;
         switch (e.phase) {
             case vw::MousePhase::press:   pointer_press(e.position); break;
             case vw::MousePhase::drag:    pointer_move(e.position); break;
@@ -129,9 +185,9 @@ public:
                 break;
         }
     }
-    void on_mouse_down(vw::Point p) override { pointer_press(p); }
-    void on_mouse_drag(vw::Point p) override { pointer_move(p); }
-    void on_mouse_up(vw::Point) override { pointer_release(); }
+    void on_mouse_down(vw::Point p) override { if (!detached_) pointer_press(p); }
+    void on_mouse_drag(vw::Point p) override { if (!detached_) pointer_move(p); }
+    void on_mouse_up(vw::Point) override { if (!detached_) pointer_release(); }
 
     // Open/close the settings overlay programmatically (screenshots, tests).
     void show_settings(bool on) {
@@ -178,7 +234,7 @@ public:
     int settings_focus_index_for_test() const { return settings_focus_index_; }
 
     bool on_key_event(const vw::KeyEvent& event) override {
-        if (!event.is_down) return false;
+        if (detached_ || !event.is_down) return false;
         if (show_settings_ && event.key == vw::KeyCode::escape) {
             close_settings();
             return true;
@@ -203,6 +259,18 @@ public:
     }
 
 private:
+    void invalidate_chooser_callbacks() { chooser_lifetime_.reset(); }
+
+    // ParameterEdit's destructor ends a gesture through its borrowed store.
+    // Keep the single knob gesture here so owner release can abandon it after
+    // the store is gone, while a normal close still ends it exactly once.
+    void finish_knob_gesture() {
+        if (active_knob_ < 0) return;
+        const auto id = kKnobs[static_cast<std::size_t>(active_knob_)].id;
+        active_knob_ = -1;
+        store_.end_gesture(id);
+    }
+
     static constexpr int kSettingsFirstControl = 1; // 0 is the close button
 
     int settings_focus_count() const { return 7 + settings_slim_count_; }
@@ -535,8 +603,9 @@ private:
         return {sx(fx), sy(top), ss(w), ss(h)};
     }
 
-    // Native file pickers for the model / IR slots (modal on the UI thread on
-    // macOS, so capturing the processor by reference is safe).
+    // Native file pickers for the model / IR slots. The callback keeps only a
+    // shared lifetime guard, so a future asynchronous picker cannot call a
+    // processor after the editor has detached or been destroyed.
     void open_model_chooser() {
         vw::FileChooser chooser;
         chooser.set_title("Load NAM model")
@@ -544,10 +613,7 @@ private:
         // Default to the installed sample models so the user lands on them.
         if (const std::string dir = gpu_nam_content_subdir("Models"); !dir.empty())
             chooser.set_initial_directory(dir);
-        auto& proc = proc_;
-        chooser.open([&proc](std::vector<std::string> paths) {
-            if (!paths.empty()) proc.load_model(paths.front());
-        });
+        chooser.open(file_completion(true));
     }
     void open_ir_chooser() {
         vw::FileChooser chooser;
@@ -555,10 +621,7 @@ private:
                .add_extension_filter("Impulse response (WAV/AIFF/FLAC)", "wav;aiff;aif;flac");
         if (const std::string dir = gpu_nam_content_subdir("Cabinets"); !dir.empty())
             chooser.set_initial_directory(dir);
-        auto& proc = proc_;
-        chooser.open([&proc](std::vector<std::string> paths) {
-            if (!paths.empty()) proc.load_ir(paths.front());
-        });
+        chooser.open(file_completion(false));
     }
 
     // ── settings page (this demo's GPU controls) ──
@@ -827,10 +890,11 @@ private:
         // Knobs (vertical drag).
         for (int i = 0; i < nam_geom::kNumKnobs; ++i) {
             if (in_circle(p, sx(nam_geom::knob_cx(i)), sy(nam_geom::kKnobCy), ss(nam_geom::kKnobR + 6.0f))) {
-                active_knob_ = i;
                 drag_start_y_ = p.y;
                 drag_start_frac_ = knob_frac(i);
-                edit_.begin(kKnobs[static_cast<std::size_t>(i)].id);
+                knob_edit_value_ = store_.get_value(kKnobs[static_cast<std::size_t>(i)].id);
+                active_knob_ = i;
+                store_.begin_gesture(kKnobs[static_cast<std::size_t>(i)].id);
                 return;
             }
         }
@@ -851,13 +915,14 @@ private:
         const float dfrac = (drag_start_y_ - p.y) / (200.0f * scale_);
         const float frac = std::clamp(drag_start_frac_ + dfrac, 0.0f, 1.0f);
         const KnobSpec& k = kKnobs[static_cast<std::size_t>(active_knob_)];
-        edit_.set(k.id, k.lo + frac * (k.hi - k.lo));
+        knob_edit_value_ = k.lo + frac * (k.hi - k.lo);
+        store_.set_value(k.id, knob_edit_value_);
     }
 
     void pointer_release() {
         if (!pointer_down_) return;
         pointer_down_ = false;
-        if (active_knob_ >= 0) { edit_.finish(); active_knob_ = -1; }
+        finish_knob_gesture();
     }
 
     void close_settings() { show_settings(false); }
@@ -886,7 +951,7 @@ private:
 
     float knob_value(int i) const {
         const KnobSpec& k = kKnobs[static_cast<std::size_t>(i)];
-        if (i == active_knob_) return edit_.display_value(k.id, store_.get_value(k.id));
+        if (i == active_knob_) return knob_edit_value_;
         return store_.get_value(k.id);
     }
     float knob_frac(int i) const {
@@ -896,7 +961,8 @@ private:
 
     pulp::state::StateStore& store_;
     pulp::examples::GpuNamProcessor& proc_;
-    pulp::state::ParameterEdit edit_;
+    float knob_edit_value_ = 0.0f;
+    std::shared_ptr<void> chooser_lifetime_ = std::make_shared<int>(0);
     GnColors colors_;
 
     std::string asset_dir_;
@@ -908,6 +974,7 @@ private:
     float drag_start_y_ = 0.0f, drag_start_frac_ = 0.0f;
     bool pointer_down_ = false;
     bool show_settings_ = false;
+    bool detached_ = false;                    // processor/store no longer borrowed
     bool show_slim_info_ = false;              // slim-size info popover toggled open
     int settings_focus_index_ = -1;
     vw::Rect settings_engine_cpu_{}, settings_engine_gpu_{}, settings_bypass_{},
