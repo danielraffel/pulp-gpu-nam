@@ -83,38 +83,13 @@
 #include <utility>
 #include <vector>
 
+#include "gpu_nam_editor_model.hpp"
 #include "gpu_nam_paths.hpp"
 
 namespace pulp::view { class View; }
 
 namespace pulp::examples {
 
-enum GpuNamParams : state::ParamID {
-    kInputGain  = 1,  // drive into the model, dB
-    kOutputGain = 2,  // output gain, dB
-    kMix        = 3,  // dry/wet, % — retained for state compat; face UI is 100% wet
-    kEngine     = 4,  // 0 = CPU (default), 1 = GPU
-    kBypass     = 5,
-    // NAM-faithful control set. The noise gate runs on the drive before the
-    // model; the Bass/Middle/Treble tone stack runs on the model output.
-    kNoiseGateThreshold = 6,  // gate threshold, dB
-    kToneBass           = 7,  // low shelf, 0..10 (5 = flat)
-    kToneMiddle         = 8,  // mid peak,  0..10 (5 = flat)
-    kToneTreble         = 9,  // high shelf,0..10 (5 = flat)
-    kNoiseGateActive    = 10, // 0 = off, 1 = on
-    kEQActive           = 11, // 0 = off (tone stack bypassed), 1 = on
-    // Output level handling. Widened from the old binary Normalize (0 = off,
-    // 1 = on): 0 still means Raw (no retarget) and 1 still means Normalized, so a
-    // saved session keeps its meaning; 2 adds Calibrated (retarget the model's
-    // loudness to the user's kCalibrationLevel instead of the fixed reference).
-    kOutputMode         = 12,
-    kCalibrationLevel   = 13, // Calibrated-mode target loudness, dBFS
-    // Slim size selector for packed SlimmableContainer models (A2-Full/Lite/...):
-    // 0 = smallest/cheapest variant, 1 = Full (default, highest fidelity). Inert
-    // for single-variant models. The engine is rebuilt off the audio thread on a
-    // change, so this is a coarse quality/CPU trade, not a per-block modulation.
-    kSize               = 14,
-};
 
 // Target output loudness (dBFS) the Normalize mode aims for, and the maximum
 // correction it will apply in either direction (models without loudness metadata,
@@ -131,7 +106,7 @@ using TransferCurve = std::array<float, kCurvePoints>;
 // Path / resource resolution (default model, installed sample content, UI assets)
 // lives in gpu_nam_paths.hpp, shared with the editor's file choosers.
 
-class GpuNamProcessor : public format::Processor {
+class GpuNamProcessor : public format::Processor, public GpuNamEditorModel {
 public:
     // Fixed engine block. The GPU NAM forward is prepared at this size, so an
     // internal re-blocking FIFO chunks the host stream (variable, often smaller)
@@ -161,7 +136,7 @@ public:
     }
 
     std::function<void(std::vector<std::string>)> editor_file_completion(
-        bool model, std::weak_ptr<void> editor_alive) {
+        bool model, std::weak_ptr<void> editor_alive) override {
         return [owner = std::weak_ptr<EditorLoadOwner>(editor_load_owner_),
                 editor_alive, model](std::vector<std::string> paths) {
             if (paths.empty() || editor_alive.expired()) return;
@@ -258,7 +233,7 @@ public:
 
     /// True once a user has selected a model via load_model(); false for the
     /// bundled default. UI-thread only. Drives the file-slot prompt vs name.
-    bool user_model_loaded() const {
+    bool user_model_loaded() const override {
         return user_model_loaded_.load(std::memory_order_acquire);
     }
 
@@ -266,7 +241,7 @@ public:
     /// current model's folder, sorted by name and wrapping. With no user model yet,
     /// starts from the installed sample Models folder. No-op when nothing matches.
     /// UI/main-thread only; the swap itself is RT-safe via load_model().
-    void cycle_model(int delta) {
+    void cycle_model(int delta) override {
         const bool user_loaded = user_model_loaded_.load(std::memory_order_acquire);
         std::string current;
         {
@@ -283,7 +258,7 @@ public:
         if (!next.empty()) load_model(next);
     }
     /// Drop the user's model selection and revert to the bundled default.
-    void clear_model() { load_model(std::string()); }
+    void clear_model() override { load_model(std::string()); }
 
     /// Load (or clear, with an empty path) a cabinet impulse response. The IR is
     /// decoded + built off the audio thread and swapped in RT-safely; it sits
@@ -302,11 +277,11 @@ public:
     /// True when an IR is actually applied (built + published), NOT merely
     /// requested — so a pending or failed load reads as "no IR", matching what
     /// the audio path is doing. UI-thread only.
-    bool user_ir_loaded() const {
+    bool user_ir_loaded() const override {
         return ir_active_.load(std::memory_order_acquire) != nullptr;
     }
     /// Display name of the loaded IR (filename), or "" when none. UI-thread only.
-    std::string ir_name() const {
+    std::string ir_name() const override {
         std::lock_guard<std::mutex> lock(ir_mutex_);
         return ir_name_;
     }
@@ -315,7 +290,7 @@ public:
     /// current IR's folder, sorted by name and wrapping. With no IR loaded yet,
     /// starts from the installed sample Cabinets folder. No-op when nothing matches.
     /// UI/main-thread only; the swap itself is click-free + RT-safe via load_ir().
-    void cycle_ir(int delta) {
+    void cycle_ir(int delta) override {
         std::string current;
         {
             std::lock_guard<std::mutex> lock(ir_req_mutex_);
@@ -332,7 +307,7 @@ public:
         if (!next.empty()) load_ir(next);
     }
     /// Remove the current cabinet IR (reverts to the dry, IR-off path).
-    void clear_ir() { load_ir(std::string()); }
+    void clear_ir() override { load_ir(std::string()); }
 
     /// True when the live audio path is actually the GPU engine (Engine=GPU is
     /// requested AND a GPU device is available AND the transport is published).
@@ -343,13 +318,16 @@ public:
     /// Stamped experiments apply backend requests only at stopped preparation.
     /// A live edit or state restore remains visible as pending; it cannot revive
     /// an inactive model whose causal history stopped advancing.
-    int requested_engine() const { return resolve_engine_selection(); }
+    bool engine_bound_at_preparation() const override {
+        return nam::kGpuNamPreparationBoundEngine;
+    }
+    int requested_engine() const override { return resolve_engine_selection(); }
     int prepared_engine() const { return prepared_engine_.load(std::memory_order_acquire); }
     int effective_engine() const { return gpu_engine_active() ? 1 : 0; }
     bool engine_change_pending() const {
         return nam::kGpuNamPreparationBoundEngine && requested_engine() != prepared_engine();
     }
-    const char* engine_selection_status_text() const {
+    const char* engine_selection_status_text() const override {
         if (engine_change_pending())
             return requested_engine() == 1
                        ? "CPU active. GPU requested for next activation."
@@ -449,22 +427,8 @@ public:
     /// The mutex protects stack lifetime and prepared metadata. Transport
     /// counters are independent atomic observations while callbacks run; the
     /// lock does not make them a coherent multi-counter instant.
-    struct GpuStatus {
-        bool active = false;
-        std::string backend;
-        // These fields describe the public SDK capability contract observed
-        // while the GPU stack was prepared off the audio thread. They do not
-        // identify shared memory; provider/path details remain private to Pulp.
-        bool capability_report_available = false;
-        bool capability_ready = false;
-        bool fallback_available = false;
-        std::uint32_t prepared_lead_blocks = 0;
-        nam::GpuNamDeliveryStatus delivery;
-        std::uint64_t worker_produced = 0;
-        std::uint64_t transport_misses = 0;
-        double worker_service_avg_us = 0.0;
-    };
-    GpuStatus gpu_status() const {
+    using GpuStatus = GpuNamGpuStatus;
+    GpuStatus gpu_status() const override {
         std::lock_guard<std::mutex> lock(stack_mutex_);
         GpuStatus g;
         g.active = gpu_engine_active();
@@ -485,7 +449,7 @@ public:
     }
 
     /// Display name of the loaded model (its filename). UI/main-thread only.
-    std::string model_name() const {
+    std::string model_name() const override {
         std::lock_guard<std::mutex> lock(model_mutex_);
         return model_name_;
     }
@@ -494,14 +458,14 @@ public:
     /// "ConvNet", "LSTM", "Linear", or "none" (Keras/RTNeural `.json` captures
     /// report via the same accessor) — for the UI to surface which .nam family is
     /// running. UI/main-thread only.
-    std::string model_arch() const {
+    std::string model_arch() const override {
         std::lock_guard<std::mutex> lock(model_mutex_);
         return model_arch_;
     }
 
     /// Number of selectable size variants in the loaded model. > 1 only for a packed
     /// SlimmableContainer; the UI shows the Slim control only then. UI-thread safe.
-    int model_variant_count() const {
+    int model_variant_count() const override {
         return model_variant_count_.load(std::memory_order_acquire);
     }
 
@@ -542,7 +506,7 @@ public:
     /// Live {input, output} meter levels in dBFS (peak with fast-attack/
     /// slow-release ballistics). Published from the audio thread; UI reads.
     /// −120 dB is the noise floor / silence sentinel.
-    std::pair<float, float> meter_levels_db() const {
+    std::pair<float, float> meter_levels_db() const override {
         return {in_level_db_.load(std::memory_order_relaxed),
                 out_level_db_.load(std::memory_order_relaxed)};
     }
