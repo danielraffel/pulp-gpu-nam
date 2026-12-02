@@ -499,6 +499,12 @@ if(TARGET pulp::render AND TARGET pulp::gpu-audio)
             GPU_NAM_DEFAULT_MODEL_PATH="${GPU_NAM_MODEL}"
             GPU_NAM_MODELS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/models"
             GPU_NAM_ASSET_DIR="${GPU_NAM_ASSETS}")
+        if(APPLE)
+            # The OS's own GPU query, which decides the no-editor GPU test's skip.
+            enable_language(OBJCXX)
+            target_sources(gpu-nam-plugin-test PRIVATE test_system_gpu.mm)
+            target_link_libraries(gpu-nam-plugin-test PRIVATE "-framework Metal" "-framework Foundation")
+        endif()
         catch_discover_tests(gpu-nam-plugin-test)
 
         if(GPU_NAM_EXPERIMENTAL_SHARED_WAVENET_SESSION)
