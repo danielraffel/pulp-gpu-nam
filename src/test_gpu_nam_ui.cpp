@@ -17,8 +17,16 @@
 #include <memory>
 #include <new>
 #include <string>
+
+// The owner-release test retires its store into a PROT_NONE page, which needs
+// POSIX memory protection. Other platforms skip that one test.
+#if GPU_NAM_HAS_EDITOR_OWNER_OBSERVER && !defined(_WIN32)
+#define GPU_NAM_TEST_PROTECTED_STORE 1
 #include <sys/mman.h>
 #include <unistd.h>
+#else
+#define GPU_NAM_TEST_PROTECTED_STORE 0
+#endif
 
 using namespace pulp;
 using namespace pulp::examples;
@@ -65,6 +73,7 @@ struct PlacementProcessor {
     }
 };
 
+#if GPU_NAM_TEST_PROTECTED_STORE
 // The SDK itself need not be ASan-instrumented: make a retired store unreadable
 // so even an out-of-line SDK call from an editor destructor exposes a stale use.
 struct ProtectedStore {
@@ -93,6 +102,7 @@ struct ProtectedStore {
         REQUIRE(mprotect(storage.get(), mapping_size(), PROT_NONE) == 0);
     }
 };
+#endif
 
 void detached_input(GpuNamUi& ui) {
     ui.show_settings(false);  // Do not let the settings overlay swallow the drag.
@@ -345,7 +355,7 @@ TEST_CASE("GPU NAM editor paints safely after its processor is destroyed",
     CHECK(ends == 1);
 }
 
-#if GPU_NAM_HAS_EDITOR_OWNER_OBSERVER
+#if GPU_NAM_TEST_PROTECTED_STORE
 TEST_CASE("GPU NAM editor owner release detaches without a close callback",
           "[nam][ui][lifetime][owner-observer]") {
     int ends = 0;
