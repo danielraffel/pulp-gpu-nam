@@ -1,5 +1,6 @@
 // Fused GPU NAM forward validated against the exact CPU oracle (nam_model.hpp):
-// cross-correlation > 0.99 on the real /tmp/test.nam capture (single block and a
+// cross-correlation > 0.99 on a real capture, the repo's standard WaveNet
+// (GPU_NAM_REAL_MODEL_PATH, src/models/wavenet_a1_standard.nam; single block and a
 // 2-block stream) and on a synthetic standard-shape model, plus a per-block
 // timing win at a larger model. GPU cases skip cleanly with no device.
 
@@ -91,10 +92,10 @@ std::vector<int> dilation_ramp(int n) {
 TEST_CASE("CPU oracle loads the real .nam capture", "[nam]") {
     nam::NamModel model;
     std::string err;
-    if (!nam::load_nam("/tmp/test.nam", model, &err)) {
-        WARN("could not load /tmp/test.nam (" << err << "); skipping");
-        return;
-    }
+    // A committed model: a missing or unreadable one is a failure, not a skip.
+    const bool loaded = nam::load_nam(GPU_NAM_REAL_MODEL_PATH, model, &err);
+    INFO("model: " << GPU_NAM_REAL_MODEL_PATH << " " << err);
+    REQUIRE(loaded);
     REQUIRE(model.arrays().size() == 2);
 
     const uint32_t B = 512;
@@ -109,10 +110,10 @@ TEST_CASE("GPU NAM reproduces the CPU oracle on the real model, single block", "
     if (!gpu_available()) { WARN("no GPU device; skipping"); return; }
     nam::NamModel model;
     std::string err;
-    if (!nam::load_nam("/tmp/test.nam", model, &err)) {
-        WARN("could not load /tmp/test.nam (" << err << "); skipping");
-        return;
-    }
+    // A committed model: a missing or unreadable one is a failure, not a skip.
+    const bool loaded = nam::load_nam(GPU_NAM_REAL_MODEL_PATH, model, &err);
+    INFO("model: " << GPU_NAM_REAL_MODEL_PATH << " " << err);
+    REQUIRE(loaded);
 
     const uint32_t B = 512;
     auto in = sine_block(B, 0);
@@ -133,10 +134,10 @@ TEST_CASE("GPU NAM is streaming-continuous on the real model", "[nam][gpu]") {
     if (!gpu_available()) { WARN("no GPU device; skipping"); return; }
     nam::NamModel model;
     std::string err;
-    if (!nam::load_nam("/tmp/test.nam", model, &err)) {
-        WARN("could not load /tmp/test.nam (" << err << "); skipping");
-        return;
-    }
+    // A committed model: a missing or unreadable one is a failure, not a skip.
+    const bool loaded = nam::load_nam(GPU_NAM_REAL_MODEL_PATH, model, &err);
+    INFO("model: " << GPU_NAM_REAL_MODEL_PATH << " " << err);
+    REQUIRE(loaded);
 
     const uint32_t B = 512;
     auto b1 = sine_block(B, 0), b2 = sine_block(B, B);
