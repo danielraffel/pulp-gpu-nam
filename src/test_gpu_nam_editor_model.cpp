@@ -76,6 +76,39 @@ void drive_input(GpuNamUi& ui) {
 
 }  // namespace
 
+TEST_CASE("GPU NAM file completions reach only an attached editor model",
+          "[nam][ui][model][lifetime][chooser]") {
+    state::StateStore store;
+    CountingModel model;
+    GpuNamUi ui(store, model);
+
+    // Positive control: both chooser kinds request a callback from the model.
+    for (bool is_model : {true, false}) {
+        auto completion = ui.file_completion(is_model);
+        REQUIRE(completion);
+        completion({"selected-file"});
+    }
+    REQUIRE(model.calls.load() == 2);
+
+    SECTION("explicit detach") {
+        ui.detach_from_processor();
+    }
+#if GPU_NAM_HAS_EDITOR_OWNER_OBSERVER
+    SECTION("owner release") {
+        ui.on_owner_released();
+    }
+#endif
+    REQUIRE(ui.detached_from_processor());
+    model.calls = 0;
+    for (bool is_model : {true, false}) {
+        auto completion = ui.file_completion(is_model);
+        REQUIRE(completion);  // late callers can still safely invoke it
+        completion({"selected-file"});
+        completion({});
+    }
+    CHECK(model.calls.load() == 0);
+}
+
 TEST_CASE("GPU NAM editor reads its readouts through the editor model", "[nam][ui][model]") {
     state::StateStore store;
     CountingModel model;
