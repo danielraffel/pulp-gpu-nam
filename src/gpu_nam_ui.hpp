@@ -152,6 +152,8 @@ public:
     }
     bool detached_from_processor() const { return detached_; }
     vw::FileChooser::ResultCallback file_completion(bool model) {
+        // Hosts may retain the editor after its borrowed model is destroyed.
+        if (detached_) return [](std::vector<std::string>) {};
         return model_.editor_file_completion(model, chooser_lifetime_);
     }
 

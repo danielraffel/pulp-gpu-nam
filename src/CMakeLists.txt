@@ -103,6 +103,9 @@ if(TARGET pulp::render)
             target_link_libraries(gpu-nam-gpu-test
                 PRIVATE pulp::render pulp::runtime Catch2::Catch2WithMain)
             target_include_directories(gpu-nam-gpu-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+            # The real capture these cases run, committed with the repo.
+            target_compile_definitions(gpu-nam-gpu-test PRIVATE
+                GPU_NAM_REAL_MODEL_PATH="${CMAKE_CURRENT_SOURCE_DIR}/models/wavenet_a1_standard.nam")
             add_test(NAME gpu-nam-gpu-test COMMAND gpu-nam-gpu-test)
         endif()
     endif()
