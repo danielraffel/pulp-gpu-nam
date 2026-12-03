@@ -20,6 +20,7 @@
 // shape closely enough to host real captures while staying a clean, readable
 // reference.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <vector>

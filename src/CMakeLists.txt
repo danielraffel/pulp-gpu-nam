@@ -350,7 +350,7 @@ if(TARGET pulp::render AND TARGET pulp::gpu-audio)
     if(TARGET GpuNam_Core)
         target_include_directories(GpuNam_Core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
         target_link_libraries(GpuNam_Core PUBLIC
-            pulp::render pulp::gpu-audio pulp::signal pulp::view pulp::canvas pulp::runtime)
+            pulp::render pulp::gpu-audio pulp::signal ${GPU_NAM_EDITOR_VIEW_LIBS} pulp::runtime)
         # Shipped formats must resolve assets from their executable-relative
         # Resources copy. Keep the shared plugin core free of a source-tree
         # absolute path; development-only tools below provide their own
@@ -461,12 +461,19 @@ if(TARGET pulp::render AND TARGET pulp::gpu-audio)
     endforeach()
 
     # Headless editor screenshot. macOS-only dev tool (Skia raster capture).
-    if(APPLE AND (TARGET pulp::view OR TARGET Pulp::view))
+    # It is required on macOS: a missing view target is a broken SDK, and
+    # skipping the tool would hide that.
+    if(APPLE AND NOT TARGET pulp::view)
+        message(FATAL_ERROR
+            "GPU NAM: the Pulp SDK exports no pulp::view, which the editor, "
+            "gpu-nam-shot and gpu-nam-ui-test need")
+    endif()
+    if(APPLE)
         add_executable(gpu-nam-shot screenshot.cpp gpu_nam_view.cpp
                        ${_gpu_nam_experimental_sources})
         target_link_libraries(gpu-nam-shot PRIVATE
             pulp::format pulp::audio pulp::render pulp::gpu-audio pulp::signal
-            pulp::view pulp::canvas pulp::runtime)
+            ${GPU_NAM_EDITOR_VIEW_LIBS} pulp::runtime)
         target_include_directories(gpu-nam-shot PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
         target_compile_definitions(gpu-nam-shot PRIVATE
             GPU_NAM_DEFAULT_MODEL_PATH="${GPU_NAM_MODEL}"
@@ -479,7 +486,7 @@ if(TARGET pulp::render AND TARGET pulp::gpu-audio)
                    ${_gpu_nam_experimental_sources})
     target_link_libraries(gpu-nam-bench PRIVATE
         pulp::format pulp::render pulp::gpu-audio pulp::signal
-        pulp::view pulp::canvas pulp::runtime)
+        ${GPU_NAM_EDITOR_VIEW_LIBS} pulp::runtime)
     target_include_directories(gpu-nam-bench PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_definitions(gpu-nam-bench PRIVATE
         GPU_NAM_DEFAULT_MODEL_PATH="${GPU_NAM_MODEL}"
@@ -493,7 +500,7 @@ if(TARGET pulp::render AND TARGET pulp::gpu-audio)
                         ${_gpu_nam_experimental_sources})
         target_link_libraries(gpu-nam-plugin-test PRIVATE
             pulp::format pulp::render pulp::gpu-audio pulp::signal
-            pulp::view pulp::canvas pulp::runtime Catch2::Catch2WithMain)
+            ${GPU_NAM_EDITOR_VIEW_LIBS} pulp::runtime Catch2::Catch2WithMain)
         target_include_directories(gpu-nam-plugin-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
         target_compile_definitions(gpu-nam-plugin-test PRIVATE
             GPU_NAM_DEFAULT_MODEL_PATH="${GPU_NAM_MODEL}"
@@ -530,12 +537,12 @@ if(TARGET pulp::render AND TARGET pulp::gpu-audio)
 
         # Editor tests: faithful UI renders non-blank + composited (Skia), and
         # pointer input (toggles, knob drag) drives real parameters.
-        if(APPLE AND (TARGET pulp::view OR TARGET Pulp::view))
+        if(APPLE)
             add_executable(gpu-nam-ui-test test_gpu_nam_ui.cpp gpu_nam_view.cpp
                             ${_gpu_nam_experimental_sources})
             target_link_libraries(gpu-nam-ui-test PRIVATE
                 pulp::format pulp::render pulp::gpu-audio pulp::signal
-                pulp::view pulp::canvas pulp::runtime Catch2::Catch2WithMain)
+                ${GPU_NAM_EDITOR_VIEW_LIBS} pulp::runtime Catch2::Catch2WithMain)
             target_include_directories(gpu-nam-ui-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
             target_compile_definitions(gpu-nam-ui-test PRIVATE
                 GPU_NAM_DEFAULT_MODEL_PATH="${GPU_NAM_MODEL}"
@@ -547,7 +554,7 @@ if(TARGET pulp::render AND TARGET pulp::gpu-audio)
             # (readouts through the model, none once detached) on its own.
             add_executable(gpu-nam-editor-model-test test_gpu_nam_editor_model.cpp)
             target_link_libraries(gpu-nam-editor-model-test PRIVATE
-                pulp::view pulp::canvas pulp::runtime Catch2::Catch2WithMain)
+                ${GPU_NAM_EDITOR_VIEW_LIBS} pulp::runtime Catch2::Catch2WithMain)
             if(TARGET pulp::format)
                 # editor_owner.hpp (EditorOwnerObserver) is a format header.
                 target_include_directories(gpu-nam-editor-model-test PRIVATE

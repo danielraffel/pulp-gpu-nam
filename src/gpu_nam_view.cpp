@@ -5,11 +5,11 @@
 
 namespace pulp::examples {
 
-std::unique_ptr<view::View> GpuNamProcessor::create_view() {
+std::unique_ptr<GpuNamEditorView> GpuNamProcessor::create_view() {
     return std::make_unique<GpuNamUi>(state(), *this);
 }
 
-void GpuNamProcessor::on_view_closed(view::View& view) {
+void GpuNamProcessor::on_view_closed(GpuNamEditorView& view) {
     if (auto* ui = dynamic_cast<GpuNamUi*>(&view)) ui->detach_from_processor();
 }
 

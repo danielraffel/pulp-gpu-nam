@@ -5,7 +5,11 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <pulp/state/store.hpp>
+#if defined(GPU_NAM_VELLUM_EDITOR)
+#include <vellum/view/screenshot.hpp>
+#else
 #include <pulp/view/screenshot.hpp>
+#endif
 
 #include "gpu_nam_processor.hpp"
 #include "gpu_nam_ui.hpp"
@@ -46,7 +50,7 @@ std::unique_ptr<GpuNamProcessor> make_prepared(state::StateStore& store) {
     return proc;
 }
 
-GpuNamUi& as_ui(view::View& v) { return dynamic_cast<GpuNamUi&>(v); }
+GpuNamUi& as_ui(vw::View& v) { return dynamic_cast<GpuNamUi&>(v); }
 
 // Retain zeroed storage after destruction so a stale mutex read fails
 // deterministically. Both allocation and object lifetime unwind on REQUIRE.
@@ -110,13 +114,13 @@ void detached_input(GpuNamUi& ui) {
     ui.on_mouse_down(c);
     ui.on_mouse_drag({c.x, c.y - 120.0f});
     ui.on_mouse_up({c.x, c.y - 120.0f});
-    ui.on_mouse_event({.position = c, .is_down = true, .phase = view::MousePhase::press});
+    ui.on_mouse_event({.position = c, .is_down = true, .phase = vw::MousePhase::press});
     ui.on_mouse_event({.position = {c.x, c.y - 120.0f}, .is_down = true,
-                       .phase = view::MousePhase::drag});
-    ui.on_mouse_event({.position = c, .phase = view::MousePhase::release});
+                       .phase = vw::MousePhase::drag});
+    ui.on_mouse_event({.position = c, .phase = vw::MousePhase::release});
     ui.show_settings(true);
-    CHECK_FALSE(ui.on_key_event({view::KeyCode::enter, 0, true, false}));
-    CHECK_FALSE(ui.on_key_event({view::KeyCode::space, 0, true, false}));
+    CHECK_FALSE(ui.on_key_event({vw::KeyCode::enter, 0, true, false}));
+    CHECK_FALSE(ui.on_key_event({vw::KeyCode::space, 0, true, false}));
 }
 
 }  // namespace
@@ -128,7 +132,7 @@ TEST_CASE("GPU NAM editor renders a non-blank, asset-composited frame", "[nam][u
     REQUIRE(v);
 
     // Skia backend composites the reused bitmap/SVG chrome (CoreGraphics can't).
-    auto res = view::capture_view(*v, 600, 400, 2.0f, view::ScreenshotBackend::skia);
+    auto res = vw::capture_view(*v, 600, 400, 2.0f, vw::ScreenshotBackend::skia);
     INFO("capture reason: " << res.reason);
     REQUIRE(res.ok);                 // passes the content floor — not a blank fill
     REQUIRE(res.png.size() > 5000);  // textured, composited chrome (not a flat rect)
@@ -142,7 +146,7 @@ TEST_CASE("GPU NAM editor toggles drive Noise-Gate / EQ parameters", "[nam][ui]"
     auto& ui = as_ui(*v);
     ui.set_bounds({0.0f, 0.0f, 600.0f, 400.0f});
 
-    auto click = [&](view::Point p) { ui.on_mouse_down(p); ui.on_mouse_up(p); };
+    auto click = [&](vw::Point p) { ui.on_mouse_down(p); ui.on_mouse_up(p); };
 
     const bool ng0 = store.get_value(kNoiseGateActive) >= 0.5f;
     click(ui.toggle_center_for_test(0));
@@ -162,7 +166,7 @@ TEST_CASE("GPU NAM editor knob drag changes the parameter", "[nam][ui]") {
     ui.set_bounds({0.0f, 0.0f, 600.0f, 400.0f});
 
     // Drag the Input knob (index 0) upward → value increases (up = louder).
-    const view::Point c = ui.knob_center_for_test(0);
+    const vw::Point c = ui.knob_center_for_test(0);
     const float v0 = store.get_value(kInputGain);
     ui.on_mouse_down(c);
     ui.on_mouse_drag({c.x, c.y - 120.0f});
@@ -197,9 +201,9 @@ TEST_CASE("GPU NAM settings Output Mode selector picks each mode", "[nam][ui]") 
     ui.set_bounds({0.0f, 0.0f, 600.0f, 400.0f});
     ui.show_settings(true);
     // Paint once so the settings-page hit rects are computed.
-    auto res = view::capture_view(*v, 600, 400, 2.0f, view::ScreenshotBackend::skia);
+    auto res = vw::capture_view(*v, 600, 400, 2.0f, vw::ScreenshotBackend::skia);
     if (!res.ok) { WARN("settings render unavailable: " << res.reason); proc->release(); return; }
-    auto click = [&](view::Point p) { ui.on_mouse_down(p); ui.on_mouse_up(p); };
+    auto click = [&](vw::Point p) { ui.on_mouse_down(p); ui.on_mouse_up(p); };
 
     // Default is Normalized (parity with NAM).
     CHECK(store.get_value(kOutputMode) == 1.0f);
@@ -223,24 +227,24 @@ TEST_CASE("GPU NAM settings keyboard traversal and activation", "[nam][ui][keybo
     // The first focusable setting is CPU. Tab advances to GPU, and Enter
     // activates the focused choice without requiring a pointer event.
     REQUIRE(ui.settings_focus_index_for_test() == 1);
-    CHECK(ui.on_key_event({view::KeyCode::tab, 0, true, false}));
+    CHECK(ui.on_key_event({vw::KeyCode::tab, 0, true, false}));
     CHECK(ui.settings_focus_index_for_test() == 2);
-    CHECK(ui.on_key_event({view::KeyCode::enter, 0, true, false}));
+    CHECK(ui.on_key_event({vw::KeyCode::enter, 0, true, false}));
     CHECK(store.get_value(kEngine) == 1.0f);
 
     // Shift-Tab reverses the traversal and Space activates the CPU choice.
-    CHECK(ui.on_key_event({view::KeyCode::tab, view::kModShift, true, false}));
+    CHECK(ui.on_key_event({vw::KeyCode::tab, vw::kModShift, true, false}));
     CHECK(ui.settings_focus_index_for_test() == 1);
-    CHECK(ui.on_key_event({view::KeyCode::space, 0, true, false}));
+    CHECK(ui.on_key_event({vw::KeyCode::space, 0, true, false}));
     CHECK(store.get_value(kEngine) == 0.0f);
 
     // Horizontal arrows change a segmented choice while retaining focus.
-    CHECK(ui.on_key_event({view::KeyCode::right, 0, true, false}));
+    CHECK(ui.on_key_event({vw::KeyCode::right, 0, true, false}));
     CHECK(ui.settings_focus_index_for_test() == 2);
     CHECK(store.get_value(kEngine) == 1.0f);
 
     // Escape closes the overlay and consumes the key.
-    CHECK(ui.on_key_event({view::KeyCode::escape, 0, true, false}));
+    CHECK(ui.on_key_event({vw::KeyCode::escape, 0, true, false}));
     CHECK_FALSE(ui.settings_focus_index_for_test() >= 0);
     proc->release();
 }
@@ -264,7 +268,7 @@ TEST_CASE("GPU NAM settings shows a Slim selector only for a multi-variant model
     auto& ui = as_ui(*v);
     ui.set_bounds({0.0f, 0.0f, 600.0f, 400.0f});
     ui.show_settings(true);
-    auto res = view::capture_view(*v, 600, 400, 2.0f, view::ScreenshotBackend::skia);
+    auto res = vw::capture_view(*v, 600, 400, 2.0f, vw::ScreenshotBackend::skia);
     if (!res.ok) { WARN("settings render unavailable: " << res.reason); proc->release();
                    std::filesystem::remove(path); return; }
     REQUIRE(ui.slim_count_for_test() == 2);
@@ -317,7 +321,7 @@ TEST_CASE("GPU NAM editor paints safely after its processor is destroyed",
     auto& ui = as_ui(*v);
     ui.set_bounds({0.0f, 0.0f, 600.0f, 400.0f});
     ui.show_settings(true);
-    const auto before = view::capture_view(*v, 600, 400, 1.0f, view::ScreenshotBackend::skia);
+    const auto before = vw::capture_view(*v, 600, 400, 1.0f, vw::ScreenshotBackend::skia);
     INFO("capture reason: " << before.reason);
     REQUIRE(before.ok);
     ui.show_settings(false);
@@ -344,12 +348,12 @@ TEST_CASE("GPU NAM editor paints safely after its processor is destroyed",
     CHECK(store->get_value(kEngine) == 1.0f);
     CHECK(begins == 1);
     CHECK(ends == 1);
-    view::CaptureResult after;
-    REQUIRE_NOTHROW(after = view::capture_view(*v, 600, 400, 1.0f, view::ScreenshotBackend::skia));
+    vw::CaptureResult after;
+    REQUIRE_NOTHROW(after = vw::capture_view(*v, 600, 400, 1.0f, vw::ScreenshotBackend::skia));
     CHECK(after.ok);
     store.reset();
     detached_input(ui);
-    REQUIRE_NOTHROW(after = view::capture_view(*v, 600, 400, 1.0f, view::ScreenshotBackend::skia));
+    REQUIRE_NOTHROW(after = vw::capture_view(*v, 600, 400, 1.0f, vw::ScreenshotBackend::skia));
     CHECK(after.ok);
     v.reset();
     CHECK(ends == 1);
@@ -369,7 +373,7 @@ TEST_CASE("GPU NAM editor owner release detaches without a close callback",
     auto& ui = as_ui(*v);
     ui.set_bounds({0.0f, 0.0f, 600.0f, 400.0f});
     ui.show_settings(true);
-    REQUIRE(view::capture_view(*v, 600, 400, 1.0f, view::ScreenshotBackend::skia).ok);
+    REQUIRE(vw::capture_view(*v, 600, 400, 1.0f, vw::ScreenshotBackend::skia).ok);
     ui.show_settings(false);
     store->set_gesture_callbacks({}, [&](state::ParamID) { ++ends; });
     ui.on_mouse_down(ui.knob_center_for_test(0));
@@ -384,8 +388,8 @@ TEST_CASE("GPU NAM editor owner release detaches without a close callback",
     CHECK(ui.detached_from_processor());
     CHECK_FALSE(ui.wants_continuous_repaint());
     detached_input(ui);
-    view::CaptureResult after;
-    REQUIRE_NOTHROW(after = view::capture_view(*v, 600, 400, 1.0f, view::ScreenshotBackend::skia));
+    vw::CaptureResult after;
+    REQUIRE_NOTHROW(after = vw::capture_view(*v, 600, 400, 1.0f, vw::ScreenshotBackend::skia));
     CHECK(after.ok);
     observer->on_owner_released();
     v.reset();
