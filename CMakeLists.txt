@@ -97,10 +97,8 @@ set(GPU_NAM_EXPECTED_VELLUM_GPU_RUNTIME_VERSION "0.2.2" CACHE STRING "Exact inst
 set(GPU_NAM_EXPECTED_PULP_SOURCE_SHA "" CACHE STRING
     "Optional exact installed Pulp SDK source commit for validation")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/GpuNamSdkContract.cmake")
-# The view and canvas the editor is drawn with. An installed SDK whose UI comes
-# from Vellum replaces this below: there pulp::view is the whole UI umbrella
-# (design import, the scripted view and their dylibs), and the editor needs only
-# Vellum's view core, whose libraries the plug-in bundles already carry.
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/GpuNamEditorLayer.cmake")
+# The submodule path keeps Pulp's own view; an installed SDK may replace it.
 set(GPU_NAM_EDITOR_VIEW_LIBS pulp::view pulp::canvas)
 if(NOT GPU_NAM_USE_INSTALLED_PULP)
     gpu_nam_validate_sdk_contract()
@@ -136,28 +134,9 @@ if(GPU_NAM_USE_INSTALLED_PULP)
         endif()
     endforeach()
 
-    # An SDK whose UI comes from Vellum serves pulp::view from Vellum and gives
-    # format::Processor no view hook. The editor is then built on Vellum's view
-    # and opened through pulp::vellum::ViewProcessor<> (GPU_NAM_VELLUM_EDITOR).
-    # Every translation unit that includes the processor sees that base, so the
-    # definition and the Vellum integration apply to the whole build.
-    if(PULP_SDK_UI_FROM_VELLUM)
-        if(NOT TARGET pulp::vellum)
-            message(FATAL_ERROR
-                "GPU NAM: this Pulp SDK serves its UI from Vellum but exports no "
-                "Pulp::vellum, which the editor needs (ViewProcessor<>)")
-        endif()
-        if(NOT TARGET Vellum::MirrorView_core)
-            message(FATAL_ERROR
-                "GPU NAM: the Vellum SDK exports no Vellum::MirrorView_core, the "
-                "view and canvas the editor is drawn with")
-        endif()
-        set(GPU_NAM_VELLUM_EDITOR ON)
-        set(GPU_NAM_EDITOR_VIEW_LIBS Vellum::MirrorView_core)
-        add_compile_definitions(GPU_NAM_VELLUM_EDITOR=1)
-        link_libraries(pulp::vellum)
-        message(STATUS "GPU NAM: editor built on Vellum's view (this SDK serves its UI from Vellum)")
-    endif()
+    # cmake/GpuNamEditorLayer.cmake: Pulp's view, or Vellum's for an SDK whose
+    # UI comes from Vellum.
+    gpu_nam_select_editor_layer()
 
     # GPU NAM's engine needs the SDK's GPU stack. A Pulp SDK built without GPU
     # (no pulp::render / pulp::gpu-audio) would otherwise configure "successfully"
@@ -250,6 +229,11 @@ if(GPU_NAM_BUILD_TESTS)
             ${CMAKE_CURRENT_SOURCE_DIR}/tools/validation/test_gpu_nam_production_receipt.py)
     set_tests_properties(gpu-nam-production-receipt-contract PROPERTIES
         LABELS "validation;receipt")
+    # Which view layer the editor is built on, per SDK shape, and the refusals
+    # that keep a broken SDK from dropping the editor (cmake/GpuNamEditorLayer.cmake).
+    add_test(NAME gpu-nam-editor-layer
+        COMMAND ${Python3_EXECUTABLE} -B
+            ${CMAKE_CURRENT_SOURCE_DIR}/tools/validation/test_editor_layer.py)
     if(GPU_NAM_USE_INSTALLED_PULP)
         # The fixture resolves the same packages this configure found: the
         # Vellum prefix comes from Vellum_DIR, so an unset environment cannot

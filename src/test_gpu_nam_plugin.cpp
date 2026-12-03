@@ -557,6 +557,43 @@ TEST_CASE("GPU NAM GPU engine reproduces the CPU engine", "[nam][gpu]") {
     proc.release();
 }
 
+#if defined(__APPLE__)
+bool gpu_nam_test_system_has_gpu();
+
+// The plug-in with its editor never opened: a host rendering offline, or a
+// plug-in whose window is closed. Its GPU engine must still come up whenever
+// the Mac has a GPU. The skip is decided by the OS's own GPU query, not by
+// Pulp's GPU stack, so a stack that fails to bootstrap (no editor to register
+// the device, for instance) is a failure here rather than a quiet skip.
+TEST_CASE("GPU NAM with no editor open renders offline on the GPU engine", "[nam][gpu][no-editor]") {
+    if (!gpu_nam_test_system_has_gpu()) {
+        WARN("SKIPPED: this Mac reports no Metal device");
+        return;
+    }
+    constexpr std::size_t BLOCK = GpuNamProcessor::kInternalBlock;
+    constexpr double SR = 48000.0;
+    GpuNamProcessor proc;
+    pulp::state::StateStore store;
+    prepare_proc(proc, store, SR, BLOCK, /*engine=*/1.0f);
+    REQUIRE(proc.gpu_engine_active());
+
+    Driver d(proc, BLOCK, SR);
+    double energy = 0.0;
+    for (int b = 0; b < 24; ++b) {
+        std::vector<float> blk(BLOCK);
+        for (std::size_t i = 0; i < BLOCK; ++i)
+            blk[i] = 0.5f * std::sin(0.06f * static_cast<float>(b * BLOCK + i));
+        for (float v : d.block_io(blk, 12)) energy += static_cast<double>(v) * v;
+    }
+    const auto status = proc.gpu_status();
+    INFO("backend=" << status.backend << " worker_produced=" << status.worker_produced);
+    REQUIRE(status.active);
+    REQUIRE(status.worker_produced > 0);
+    REQUIRE(energy > 1e-4);
+    proc.release();
+}
+#endif
+
 TEST_CASE("GPU NAM GPU engine keeps stereo channels independent on the shared device",
           "[nam][gpu]") {
     // Both channels' WaveNet forwards run on ONE shared Dawn device, each on its own
