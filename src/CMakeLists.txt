@@ -682,3 +682,14 @@ if(GPU_NAM_BUILD_TESTS)
     add_test(NAME gpu-nam-physical-watchdog-contract
         COMMAND ${Python3_EXECUTABLE} -B ${PROJECT_SOURCE_DIR}/scripts/test_physical_lifecycle_watchdog.py)
 endif()
+
+# Opening the shipped standalone's Vellum editor must paint frames without the
+# editor re-entering its own paint: Vellum's plug-in view host paints inside
+# request_repaint(). Headless, so no window and no audio device.
+if(GPU_NAM_BUILD_TESTS AND APPLE AND GPU_NAM_VELLUM_EDITOR AND TARGET GpuNam_Standalone)
+    add_test(NAME gpu-nam-vellum-editor-opens
+        COMMAND ${CMAKE_COMMAND}
+            -DAPP=$<TARGET_FILE:GpuNam_Standalone>
+            -DSHOT=${CMAKE_CURRENT_BINARY_DIR}/gpu-nam-vellum-editor-opens.png
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/test_vellum_editor_opens.cmake)
+endif()

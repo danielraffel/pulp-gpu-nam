@@ -41,6 +41,17 @@
 #else
 #define GPU_NAM_HAS_EDITOR_OWNER_OBSERVER 0
 #endif
+// The editor animates (meters, GPU status), so it asks for a frame after every
+// paint. Vellum's plug-in view host paints synchronously inside
+// request_repaint(), so under Vellum a request made from paint() re-enters
+// paint() until the stack runs out. There the editor's idle tick asks for the
+// next frame instead, outside any paint.
+#if defined(GPU_NAM_VELLUM_EDITOR) && __has_include(<pulp/vellum/editor_idle.hpp>)
+#include <pulp/vellum/editor_idle.hpp>
+#define GPU_NAM_REPAINT_FROM_EDITOR_IDLE 1
+#else
+#define GPU_NAM_REPAINT_FROM_EDITOR_IDLE 0
+#endif
 
 #include <algorithm>
 #include <array>
@@ -117,6 +128,9 @@ class GpuNamUi : public vw::View
 #if GPU_NAM_HAS_EDITOR_OWNER_OBSERVER
     , public pulp::format::EditorOwnerObserver
 #endif
+#if GPU_NAM_REPAINT_FROM_EDITOR_IDLE
+    , public pulp::vellum::EditorIdleTarget
+#endif
 {
 public:
     GpuNamUi(pulp::state::StateStore& store,
@@ -187,8 +201,18 @@ public:
         paint_file_slots(canvas);
         paint_gear(canvas);
         if (show_settings_) paint_settings(canvas);
+#if !GPU_NAM_REPAINT_FROM_EDITOR_IDLE
         request_repaint();
+#endif
     }
+
+#if GPU_NAM_REPAINT_FROM_EDITOR_IDLE
+    // The idle tick drives the meters and status readouts. A detached editor
+    // shows its static face and needs no further frames.
+    void editor_idle() override {
+        if (!detached_) request_repaint();
+    }
+#endif
 
     void on_mouse_event(const vw::MouseEvent& e) override {
         if (detached_) return;
