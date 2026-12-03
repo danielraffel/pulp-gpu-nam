@@ -541,6 +541,22 @@ if(TARGET pulp::render AND TARGET pulp::gpu-audio)
                 GPU_NAM_DEFAULT_MODEL_PATH="${GPU_NAM_MODEL}"
                 GPU_NAM_ASSET_DIR="${GPU_NAM_ASSETS}")
             catch_discover_tests(gpu-nam-ui-test)
+
+            # The editor against a fake GpuNamEditorModel: no processor and no
+            # GPU audio engine linked, so it holds the editor's own contract
+            # (readouts through the model, none once detached) on its own.
+            add_executable(gpu-nam-editor-model-test test_gpu_nam_editor_model.cpp)
+            target_link_libraries(gpu-nam-editor-model-test PRIVATE
+                pulp::view pulp::canvas pulp::runtime Catch2::Catch2WithMain)
+            if(TARGET pulp::format)
+                # editor_owner.hpp (EditorOwnerObserver) is a format header.
+                target_include_directories(gpu-nam-editor-model-test PRIVATE
+                    $<TARGET_PROPERTY:pulp::format,INTERFACE_INCLUDE_DIRECTORIES>)
+            endif()
+            target_include_directories(gpu-nam-editor-model-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+            target_compile_definitions(gpu-nam-editor-model-test PRIVATE
+                GPU_NAM_ASSET_DIR="${GPU_NAM_ASSETS}")
+            catch_discover_tests(gpu-nam-editor-model-test)
         endif()
     endif()
 

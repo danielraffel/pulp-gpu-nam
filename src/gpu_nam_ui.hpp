@@ -16,7 +16,7 @@
 // stamped build Engine is preparation-bound rather than live-switchable. Pointer input drives real
 // parameters through host gestures (begin/set/finish) so edits stick and record.
 
-#include "gpu_nam_processor.hpp"
+#include "gpu_nam_editor_model.hpp"
 #include "gpu_nam_paths.hpp"
 #include "output_calibration.hpp"  // nam::OutputMode / output_mode_from_param
 #include <pulp/state/parameter_edit.hpp>
@@ -105,8 +105,8 @@ class GpuNamUi : public vw::View
 {
 public:
     GpuNamUi(pulp::state::StateStore& store,
-             pulp::examples::GpuNamProcessor& proc)
-        : store_(store), proc_(proc) {
+             pulp::examples::GpuNamEditorModel& model)
+        : store_(store), model_(model) {
         asset_dir_ = gpu_nam_asset_dir();
         ensure_fonts();
         // This editor is a custom-painted surface, so it has no child View
@@ -137,7 +137,9 @@ public:
     }
     bool detached_from_processor() const { return detached_; }
     vw::FileChooser::ResultCallback file_completion(bool model) {
-        return proc_.editor_file_completion(model, chooser_lifetime_);
+        // Hosts may retain the editor after its borrowed model is destroyed.
+        if (detached_) return [](std::vector<std::string>) {};
+        return model_.editor_file_completion(model, chooser_lifetime_);
     }
 
 #if GPU_NAM_HAS_EDITOR_OWNER_OBSERVER
@@ -502,7 +504,7 @@ private:
     }
 
     void paint_meters(cv::Canvas& canvas) {
-        const auto [in_db, out_db] = proc_.meter_levels_db();
+        const auto [in_db, out_db] = model_.meter_levels_db();
         paint_meter(canvas, nam_geom::kMeterInL, in_db);
         paint_meter(canvas, nam_geom::kMeterOutL, out_db);
     }
@@ -537,13 +539,13 @@ private:
     void paint_file_slots(cv::Canvas& canvas) {
         // Show the model path only once a user picks one; the bundled default
         // reads as NAM's first-open prompt (faithful to the reference default).
-        const std::string model_label = proc_.user_model_loaded()
-                                            ? proc_.model_name()
+        const std::string model_label = model_.user_model_loaded()
+                                            ? model_.model_name()
                                             : "Select model directory...";
         model_slot_ = paint_file_slot(canvas, nam_geom::kModelT, "ModelIcon.svg",
-                                      model_label, proc_.user_model_loaded());
-        const bool ir_loaded = proc_.user_ir_loaded();
-        const std::string ir_label = ir_loaded ? proc_.ir_name() : "Select IR directory...";
+                                      model_label, model_.user_model_loaded());
+        const bool ir_loaded = model_.user_ir_loaded();
+        const std::string ir_label = ir_loaded ? model_.ir_name() : "Select IR directory...";
         ir_slot_ = paint_file_slot(canvas, nam_geom::kModelT + nam_geom::kIrDy,
                                    ir_loaded ? "IRIconOn.svg" : "IRIconOff.svg",
                                    ir_label, ir_loaded);
@@ -667,16 +669,17 @@ private:
         // Output-Mode and Slim rows below.
         section_label(canvas, rowL, cy, "AUDIO ENGINE");
         cy += 14.0f;
-        const bool gpu = nam::kGpuNamPreparationBoundEngine
-                             ? proc_.requested_engine() == 1
+        const bool bound_at_preparation = model_.engine_bound_at_preparation();
+        const bool gpu = bound_at_preparation
+                             ? model_.requested_engine() == 1
                              : store_.get_value(kEngine) >= 0.5f;
         settings_engine_cpu_ = seg(canvas, rowL, cy, segW, "CPU oracle", !gpu);
         settings_engine_gpu_ = seg(canvas, rowL + segW + 14.0f, cy, segW, "GPU engine", gpu);
         paint_focus_ring(canvas, settings_engine_cpu_, settings_focus_index_ == 1);
         paint_focus_ring(canvas, settings_engine_gpu_, settings_focus_index_ == 2);
         cy += 34.0f;
-        if constexpr (nam::kGpuNamPreparationBoundEngine)
-            help(canvas, rowL, cy, proc_.engine_selection_status_text());
+        if (bound_at_preparation)
+            help(canvas, rowL, cy, model_.engine_selection_status_text());
         else
             help(canvas, rowL, cy, "CPU (always available) or GPU (opt-in, bit-exact vs the CPU oracle).");
         cy += 16.0f;
@@ -704,7 +707,7 @@ private:
         // (>1 variant); selecting one rebuilds the engine off the audio thread (see
         // kSize handling). Single-variant models leave the right half empty.
         const bool byp = store_.get_value(kBypass) >= 0.5f;
-        const int vc = proc_.model_variant_count();
+        const int vc = model_.model_variant_count();
         settings_slim_count_ = 0;
         section_label(canvas, rowL, cy, "BYPASS");
         settings_slim_info_ = {};
@@ -745,14 +748,14 @@ private:
         section_label(canvas, rowL, by, "MODEL");
         canvas.set_fill_color(colors_.text);
         canvas.set_font("Roboto", ss(11.0f));
-        canvas.fill_text(proc_.model_name(), sx(rowL), sy(by + 22.0f));
+        canvas.fill_text(model_.model_name(), sx(rowL), sy(by + 22.0f));
         canvas.set_fill_color(colors_.text_dim);
         canvas.set_font("Roboto", ss(10.0f));
         // Drive the sub-label from the loaded model's real architecture rather than
         // a hardcoded "WaveNet" — the engine loads WaveNet A1/A2, ConvNet, LSTM,
         // Linear and Keras/RTNeural captures, so a fixed string mislabels them.
         {
-            const std::string arch = proc_.model_arch();
+            const std::string arch = model_.model_arch();
             canvas.fill_text(arch == "none" ? "no capture loaded" : arch + " capture",
                              sx(rowL), sy(by + 38.0f));
         }
@@ -762,7 +765,7 @@ private:
         canvas.set_fill_color(colors_.text);
         canvas.set_font("Roboto", ss(11.0f));
         canvas.fill_text("GPU NAM \xC2\xB7 Pulp GPU audio demo", sx(ax), sy(by + 22.0f));
-        const auto g = proc_.gpu_status();
+        const auto g = model_.gpu_status();
         const auto delivery_label = gpu_nam_delivery_label(g.active, g.delivery);
         canvas.set_fill_color(g.active ? colors_.accent : colors_.text_dim);
         canvas.set_font("Roboto", ss(10.0f));
@@ -875,12 +878,12 @@ private:
         }
         // File-slot browse cluster: ‹ · › cycle through the folder, the globe
         // clears. These sit inside the slot rect, so test them first.
-        if (in_rect(p, model_hits_.prev))  { proc_.cycle_model(-1); return; }
-        if (in_rect(p, model_hits_.next))  { proc_.cycle_model(+1); return; }
-        if (in_rect(p, model_hits_.clear)) { proc_.clear_model();  return; }
-        if (in_rect(p, ir_hits_.prev))     { proc_.cycle_ir(-1);   return; }
-        if (in_rect(p, ir_hits_.next))     { proc_.cycle_ir(+1);   return; }
-        if (in_rect(p, ir_hits_.clear))    { proc_.clear_ir();     return; }
+        if (in_rect(p, model_hits_.prev))  { model_.cycle_model(-1); return; }
+        if (in_rect(p, model_hits_.next))  { model_.cycle_model(+1); return; }
+        if (in_rect(p, model_hits_.clear)) { model_.clear_model();  return; }
+        if (in_rect(p, ir_hits_.prev))     { model_.cycle_ir(-1);   return; }
+        if (in_rect(p, ir_hits_.next))     { model_.cycle_ir(+1);   return; }
+        if (in_rect(p, ir_hits_.clear))    { model_.clear_ir();     return; }
         // Anywhere else in a slot opens the native picker.
         if (in_rect(p, model_slot_)) { open_model_chooser(); return; }
         if (in_rect(p, ir_slot_)) { open_ir_chooser(); return; }
@@ -960,7 +963,7 @@ private:
     }
 
     pulp::state::StateStore& store_;
-    pulp::examples::GpuNamProcessor& proc_;
+    pulp::examples::GpuNamEditorModel& model_;
     float knob_edit_value_ = 0.0f;
     std::shared_ptr<void> chooser_lifetime_ = std::make_shared<int>(0);
     GnColors colors_;
