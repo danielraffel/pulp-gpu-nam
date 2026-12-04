@@ -1,5 +1,10 @@
-import pathlib,sys,tempfile,json
-from run_physical_lifecycle import run_child,child_result,epoch_result,file_hash,validate_timing
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+from run_physical_lifecycle import SDK,run_child,child_result,epoch_result,file_hash,validate_timing
 checks=0
 def check(v):
     global checks
@@ -44,3 +49,49 @@ with tempfile.TemporaryDirectory() as temporary:
     for token in ['requested_duration_seconds=1','target_frames=48128','frames_captured=48128','frames_compared=48128','row_overflow=0','frame_overflow=0']:
         path.write_text(text.replace(token,token.split('=')[0]+'=999'));check(not epoch_result(path,'shared','42',0,1)[0])
 print(f'{checks} total controls passed')
+
+
+def check_source_receipt(expected, observed, expected_exit):
+    with tempfile.TemporaryDirectory() as temporary:
+        root = pathlib.Path(temporary)
+        executable = root / 'child.py'
+        executable.write_text(
+            '#!/usr/bin/env python3\n'
+            'import json, pathlib, sys\n'
+            'prefix = sys.argv[4]\n'
+            f'child = {dict(good, sdk_sha=SDK, source_sha=observed, mode="shared", device_id="42")!r}\n'
+            'pathlib.Path(prefix + "-lifecycle.json").write_text(json.dumps(child))\n'
+            'for epoch in range(2):\n'
+            '    base = f"{prefix}-epoch{epoch}-"\n'
+            '    for name in ("callbacks.csv", "audio.csv"):\n'
+            '        pathlib.Path(base + name).touch()\n'
+            '    pathlib.Path(base + "metadata.txt").write_text('
+            'f"engine=shared\\ndevice_id=42\\nepoch={epoch}\\ncallback_entries=8\\ncallback_exits=8\\n")\n'
+        )
+        executable.chmod(0o700)
+        clap = root / 'fixture.clap'
+        clap.touch()
+        sdk = root / 'sdk.json'
+        sdk.write_text(json.dumps({'source_git_sha': SDK}))
+        output = root / 'output'
+        result = subprocess.run(
+            [sys.executable, str(pathlib.Path(__file__).with_name('run_physical_lifecycle.py')),
+             '--executable', str(executable), '--clap', str(clap),
+             '--expected-product-sha', expected, '--sdk-provenance', str(sdk),
+             '--device-id', '42', '--mode', 'shared', '--output-dir', str(output)],
+            capture_output=True, text=True,
+        )
+        assert result.returncode == expected_exit, result.stdout + result.stderr
+        receipt = json.loads((output / 'receipt.json').read_text())
+        check(receipt['passed'] is (expected_exit == 0))
+        check(receipt['expected_product_sha'] == expected)
+        check(receipt['child']['source_sha'] == observed)
+
+
+sha1 = 'a' * 40
+sha256 = sha1 + 'b' * 24
+check_source_receipt(sha256, sha1, 1)
+check_source_receipt(sha1, sha256, 1)
+check_source_receipt(sha1, sha1, 0)
+check_source_receipt(sha256, sha256, 0)
+print(f'{checks} total controls passed including exact source receipt IDs')

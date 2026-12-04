@@ -58,12 +58,12 @@ def run_receipt(tmp_path: Path, diagnostic: Path, model: Path, sdk: Path, out: P
     )
 
 
-def init_clean_source(tmp_path: Path) -> Path:
+def init_clean_source(tmp_path: Path, object_format: str = "sha1") -> Path:
     source = tmp_path / "source"
     source.mkdir()
     marker = source / "source.txt"
     marker.write_text("clean\n")
-    subprocess.run(["git", "init", "-q", str(source)], check=True)
+    subprocess.run(["git", "init", "-q", f"--object-format={object_format}", str(source)], check=True)
     subprocess.run(["git", "-C", str(source), "config", "user.email", "test@example.com"], check=True)
     subprocess.run(["git", "-C", str(source), "config", "user.name", "Test"], check=True)
     subprocess.run(["git", "-C", str(source), "add", "source.txt"], check=True)
@@ -71,7 +71,8 @@ def init_clean_source(tmp_path: Path) -> Path:
     return source
 
 
-def write_release_sdk(tmp_path: Path, *, integrity: bool = True) -> Path:
+def write_release_sdk(tmp_path: Path, *, integrity: bool = True,
+                      source_sha: str = "a" * 40) -> Path:
     sdk = tmp_path / "sdk"
     config = sdk / "lib/cmake/Pulp/PulpConfig.cmake"
     config.parent.mkdir(parents=True)
@@ -89,7 +90,7 @@ def write_release_sdk(tmp_path: Path, *, integrity: bool = True) -> Path:
         "distribution_eligible": True,
         "sdk_version": "1.0.0",
         "source_git_ref": "v1.0.0",
-        "source_git_sha": "a" * 40,
+        "source_git_sha": source_sha,
         "source_git_dirty": False,
         "platform": "darwin-arm64",
         "build_type": "Release",
@@ -114,27 +115,53 @@ def write_release_sdk(tmp_path: Path, *, integrity: bool = True) -> Path:
 
 class ProductionReceiptTests(unittest.TestCase):
   def test_positive_and_typed_negative(self) -> None:
-    with tempfile.TemporaryDirectory() as raw:
-      tmp_path = Path(raw)
-      init_clean_source(tmp_path)
-      self._positive_and_typed_negative(tmp_path)
+    for object_format, sdk_sha in (
+        ("sha1", "a" * 40),
+        ("sha256", "a" * 40),
+        ("sha1", "a" * 40 + "b" * 24),
+    ):
+      with self.subTest(object_format=object_format, sdk_id_length=len(sdk_sha)):
+        with tempfile.TemporaryDirectory() as raw:
+          self._positive_and_typed_negative(Path(raw), object_format, sdk_sha)
 
-  def _positive_and_typed_negative(self, tmp_path: Path) -> None:
+  def _positive_and_typed_negative(self, tmp_path: Path, object_format: str, sdk_sha: str) -> None:
+    source = init_clean_source(tmp_path, object_format)
+    revision = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
     diagnostic = tmp_path / "diagnostic.py"
     write_fake(diagnostic)
     model = tmp_path / "example.nam"
     model.write_text('{"architecture":"WaveNet","sample_rate":48000}')
-    sdk = tmp_path / "sdk"
-    sdk = write_release_sdk(tmp_path)
+    sdk = write_release_sdk(tmp_path, source_sha=sdk_sha)
     out = tmp_path / "receipt.json"
     result = run_receipt(tmp_path, diagnostic, model, sdk, out)
     self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
     receipt = json.loads(out.read_text())
     self.assertEqual(receipt["schema"], "pulp.gpu-nam.production-receipt.v1")
     self.assertEqual(receipt["status"], "pass")
+    self.assertEqual(receipt["consumer"]["source_revision"], revision)
+    self.assertEqual(receipt["sdk"]["source_git_sha"], sdk_sha)
     self.assertEqual(receipt["provider"]["identity"], "Fake GPU")
     self.assertEqual(receipt["tests"]["positive"]["status"], "passed")
     self.assertEqual(receipt["tests"]["typed_negative_direct_output_corruption"]["status"], "passed")
+
+  def test_sdk_source_id_boundaries(self) -> None:
+    sdk_sha = "a" * 40 + "b" * 24
+    with tempfile.TemporaryDirectory() as raw:
+      tmp_path = Path(raw)
+      self._positive_and_typed_negative(tmp_path, "sha1", sdk_sha)
+      sdk = tmp_path / "sdk"
+      marker = sdk / "sdk-provenance.json"
+      provenance = json.loads(marker.read_text())
+      out = tmp_path / "receipt.json"
+      for invalid in (sdk_sha[:39], sdk_sha[:41], sdk_sha[:-1], sdk_sha + "b",
+                      sdk_sha.upper(), sdk_sha + "\n", None):
+        with self.subTest(source_sha=invalid):
+          provenance["source_git_sha"] = invalid
+          marker.write_text(json.dumps(provenance))
+          result = run_receipt(tmp_path, tmp_path / "diagnostic.py", tmp_path / "example.nam", sdk, out)
+          self.assertEqual(result.returncode, 3, result.stderr + result.stdout)
+          self.assertEqual(json.loads(out.read_text())["sdk"]["provenance_failures"],
+                           ["sdk provenance source_git_sha is not a full lowercase commit SHA"])
 
   def test_execution_integrity_is_fail_closed(self) -> None:
     for kwargs, expected in (
