@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Unit tests for the fail-closed production receipt wrapper."""
 
+import importlib.util
 import json
 import hashlib
 import os
@@ -13,6 +14,9 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / "gpu_nam_production_receipt.py"
+_SPEC = importlib.util.spec_from_file_location("gpu_nam_production_receipt", SCRIPT)
+receipt_module = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(receipt_module)
 
 
 def write_fake(path: Path, *, input_dropped: int = 0, fallback_primed: int = 2,
@@ -238,6 +242,44 @@ class ProductionReceiptTests(unittest.TestCase):
       self.assertEqual(result.returncode, 3)
       self.assertIn("consumer source", " ".join(json.loads(out.read_text())["sdk"]["provenance_failures"]))
 
+
+  def test_object_id_helper_accepts_only_40_or_64_lowercase_hex(self) -> None:
+    for good in ("a" * 40, "0123456789abcdef" * 4):
+      self.assertTrue(receipt_module.is_full_object_id(good), good)
+    for bad in ("", "a" * 39, "a" * 41, "a" * 63, "a" * 65, "A" * 40, "A" * 64, "a" * 40 + "\n", None):
+      self.assertFalse(receipt_module.is_full_object_id(bad), repr(bad))
+
+  def test_sha256_sdk_and_consumer_source_are_accepted(self) -> None:
+    with tempfile.TemporaryDirectory() as raw:
+      tmp_path = Path(raw)
+      source = init_clean_source(tmp_path, "sha256")
+      head = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
+      self.assertEqual(len(head), 64)
+      diagnostic = tmp_path / "diagnostic.py"
+      write_fake(diagnostic)
+      model = tmp_path / "example.nam"
+      model.write_text('{"architecture":"WaveNet","sample_rate":48000}')
+      out = tmp_path / "receipt.json"
+      sdk = write_release_sdk(tmp_path, source_sha="b" * 64)
+      result = run_receipt(tmp_path, diagnostic, model, sdk, out)
+      self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+      self.assertEqual(json.loads(out.read_text())["status"], "pass")
+
+  def test_truncated_or_overlong_sdk_source_sha_is_refused(self) -> None:
+    full = "b" * 24 + "c" * 40
+    for bad in (full[:63], full + "d", "a" * 41, "a" * 39):
+      with tempfile.TemporaryDirectory() as raw:
+        tmp_path = Path(raw)
+        init_clean_source(tmp_path)
+        diagnostic = tmp_path / "diagnostic.py"
+        write_fake(diagnostic)
+        model = tmp_path / "example.nam"
+        model.write_text('{"architecture":"WaveNet","sample_rate":48000}')
+        out = tmp_path / "receipt.json"
+        sdk = write_release_sdk(tmp_path, source_sha=bad)
+        result = run_receipt(tmp_path, diagnostic, model, sdk, out)
+        self.assertEqual(result.returncode, 3, bad)
+        self.assertIn("source_git_sha", " ".join(json.loads(out.read_text())["sdk"]["provenance_failures"]))
 
   def test_malformed_and_incomplete_evidence_is_fail_closed(self) -> None:
     for mutation in ("primed", "negative_count", "gpu_audio", "capabilities", "integrity_subset"):

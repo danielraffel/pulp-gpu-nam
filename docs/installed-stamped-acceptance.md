@@ -9,7 +9,7 @@ receipt; source-SHA equality is not itself archive authentication.
 
 ```sh
 SDK_PREFIX=/tmp/pulp-shared-gpu-sdk-prefix-20260927
-SDK_SHA=<owner-confirmed-40-character-source-sha>
+SDK_SHA=<owner-confirmed-full-source-sha>
 NAM_SOURCE=/tmp/gpu-nam-installed-host-controls-20260927
 NAM_BUILD=/tmp/gpu-nam-installed-sdk-full-plugin-20260927
 cmake -S "$NAM_SOURCE" -B "$NAM_BUILD" -G Ninja \
