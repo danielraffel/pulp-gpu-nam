@@ -24,15 +24,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+# The standalone CLI also runs directly from tools/validation.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+from git_object_id import is_full_object_id
+
 
 SCHEMA = "pulp.gpu-nam.production-receipt.v1"
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
-# A full git object ID is exactly 40 (SHA-1) or exactly 64 (SHA-256) lowercase hex.
-GIT_SHA = re.compile(r"(?:[0-9a-f]{64}|[0-9a-f]{40})")
-
-
-def is_full_object_id(value: object) -> bool:
-    return isinstance(value, str) and GIT_SHA.fullmatch(value) is not None
 MAX_ALLOWED_ERROR = 1.0e-3
 
 
@@ -76,8 +74,7 @@ def verify_sdk_provenance(prefix: Path, provenance: dict[str, Any]) -> list[str]
     for key, expected in required.items():
         if provenance.get(key) != expected:
             failures.append(f"sdk provenance {key}={provenance.get(key)!r}, expected {expected!r}")
-    source_sha = provenance.get("source_git_sha")
-    if not is_full_object_id(source_sha):
+    if not is_full_object_id(provenance.get("source_git_sha")):
         failures.append("sdk provenance source_git_sha is not a full lowercase commit SHA")
     platform_name = provenance.get("platform")
     if not isinstance(platform_name, str) or not re.fullmatch(r"(?:darwin|linux|windows)-(?:arm64|x64)", platform_name):

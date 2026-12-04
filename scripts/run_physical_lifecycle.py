@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Manual silent-device child with an external whole-process watchdog."""
 import argparse,hashlib,json,math,os,pathlib,signal,subprocess,sys
+from git_object_id import is_full_object_id
+
 SDK='7858d7edb5a2bbb568c03d7e740043e8c897c0ee'
 def run_child(command,timeout,log):
     process=subprocess.Popen(command,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
@@ -60,7 +62,8 @@ def main():
     if a.timeout is None:a.timeout=max(45,2*a.duration_seconds+15) if a.duration_seconds is not None else 45
     try:validate_timing(a.duration_seconds,a.timeout)
     except ValueError as error:p.error(str(error))
-    assert len(a.expected_product_sha)==40 and all(c in '0123456789abcdef' for c in a.expected_product_sha)
+    if not is_full_object_id(a.expected_product_sha):
+        p.error('--expected-product-sha must be a full lowercase Git object ID')
     provenance=json.loads(a.sdk_provenance.read_text());assert provenance['source_git_sha']==SDK
     for f in [a.executable,a.clap]:assert f.is_file()
     # Exclusive fresh directory prevents an old success receipt satisfying this run.
