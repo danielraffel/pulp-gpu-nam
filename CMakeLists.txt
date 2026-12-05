@@ -219,6 +219,11 @@ if(GPU_NAM_BUILD_TESTS)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_test(NAME gpu-nam-sdk-contract
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_sdk_contract.py)
+    # src/package.sh refuses an installer whose raw component payloads carry
+    # AppleDouble (._) entries (scripts/check_pkg_appledouble.sh).
+    add_test(NAME gpu-nam-package-appledouble
+        COMMAND ${Python3_EXECUTABLE} -B
+            ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_package_appledouble.py)
     # The production receipt runner is intentionally an explicit operator
     # command because it needs a distribution SDK and a real GPU provider.  Its
     # parser/positive/typed-negative contract is still a normal CTest gate so a

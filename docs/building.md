@@ -56,7 +56,17 @@ targets the CPU inference layer only.
 
 `src/package.sh` drives the signed + notarized combined installer (it calls
 Pulp's `ship` tooling from the submodule). See the script header for the
-signing-identity and notary-key environment it expects.
+signing-identity and notary-key environment it expects. Set `OUT` to the output
+directory; `NOTARIZE=0` builds a signed test package without notarizing it.
+
+The script packages staged copies of the bundles with their extended attributes
+stripped, then runs `scripts/check_pkg_appledouble.sh` on the result. That check
+lists each component's raw payload and fails the run if any AppleDouble (`._`)
+entry is present, renaming the package to `*.pkg.rejected`. On macOS 15 and
+later, files written by a process launched from an app (a terminal inside an
+editor or agent app, for example) carry `com.apple.provenance`, which `xattr`
+cannot remove and `pkgbuild` turns into one `._` entry per file. Package from a
+shell that was not launched from an app, such as an `ssh` session.
 
 ## Tests
 

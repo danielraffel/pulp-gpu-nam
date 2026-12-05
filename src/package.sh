@@ -16,15 +16,24 @@ VER="${VER:-1.2.0}"   # fallback if the version line is ever moved/renamed
 APP_ID="${APP_ID:-D10A184D5A207EAA926955447DC27E2AD965DFB8}"   # Developer ID Application
 INST_ID="${INST_ID:-0E91CD0D8592220A75AE9D13D4031E36472EE58D}" # Developer ID Installer
 OUT="${OUT:-/tmp/gpu-nam-release}"
+NOTARIZE="${NOTARIZE:-1}"                     # NOTARIZE=0 builds a signed, un-notarized test package
+
+# pkgbuild records every extended attribute of a payload file as an AppleDouble
+# (._) entry, and the installer then writes those entries out beside the real
+# files. Package from staged copies with their attributes stripped, and ask the
+# copy tools not to carry attributes. On macOS 15 and later a process launched
+# from an app tags every file it writes with com.apple.provenance, which xattr
+# cannot remove; the payload check after the build refuses such a package.
+export COPYFILE_DISABLE=1
+STAGE="$(mktemp -d)"
+trap 'rm -rf "$STAGE"' EXIT   # staged bundles and the assembled content tree
 
 # Assemble the optional sample-content tree the installer offers in its Customize
 # pane: NAM example captures + a cabinet IR + a README, laid out as the plugin's
 # file choosers expect (Models/, Cabinets/). Installed to
 # /Library/Application Support/GPU NAM/ (see gpu_nam_content_dir()).
 MODELS="$HERE/models"
-CONTENT_TMP="$(mktemp -d)"
-trap 'rm -rf "$CONTENT_TMP"' EXIT   # clean the assembled content tree on exit
-CONTENT="$CONTENT_TMP/GPU NAM"
+CONTENT="$STAGE/content/GPU NAM"
 mkdir -p "$CONTENT/Models" "$CONTENT/Cabinets"
 cp "$MODELS/wavenet.nam"              "$CONTENT/Models/" 2>/dev/null \
   || cp "$MODELS/example.nam"         "$CONTENT/Models/wavenet.nam"
@@ -33,15 +42,42 @@ cp "$MODELS/lstm.nam"                 "$CONTENT/Models/"
 cp "$MODELS/cabinet.wav"              "$CONTENT/Cabinets/"
 cp "$MODELS/README-content.txt"       "$CONTENT/README.txt"
 
+# Stage the bundles. The recipe signs what it is given in place, so the build
+# tree is left untouched as well.
+for bundle in AU/GpuNam.component VST3/GpuNam.vst3 CLAP/GpuNam.clap src/GpuNam.app; do
+  [ -d "$BUILD/$bundle" ] || { echo "error: $BUILD/$bundle is missing; build it first" >&2; exit 1; }
+  mkdir -p "$STAGE/bundles/$(dirname "$bundle")"
+  /usr/bin/ditto --noextattr --noacl --noqtn "$BUILD/$bundle" "$STAGE/bundles/$bundle"
+done
+/usr/bin/xattr -cr "$STAGE"
+tagged=$(/usr/bin/xattr -r "$STAGE" 2>/dev/null | grep -c 'com.apple.provenance' || true)
+if [ "$tagged" != 0 ]; then
+  echo "warning: $tagged staged files still carry com.apple.provenance (this shell tags what it writes);" >&2
+  echo "         pkgbuild will add a ._ entry for each and the payload check will refuse the package." >&2
+fi
+
 args=(--name GpuNam --version "$VER"
       --sign-identity "$APP_ID" --installer-identity "$INST_ID" --out "$OUT"
-      --plugin au   "$BUILD/AU/GpuNam.component"
-      --plugin vst3 "$BUILD/VST3/GpuNam.vst3"
-      --plugin clap "$BUILD/CLAP/GpuNam.clap"
-      --app "Standalone app" "$BUILD/src/GpuNam.app"
+      --plugin au   "$STAGE/bundles/AU/GpuNam.component"
+      --plugin vst3 "$STAGE/bundles/VST3/GpuNam.vst3"
+      --plugin clap "$STAGE/bundles/CLAP/GpuNam.clap"
+      --app "Standalone app" "$STAGE/bundles/src/GpuNam.app"
       --content "Sample models & cabinet" \
                 "NAM example captures (two WaveNet sizes + an LSTM) and a cabinet IR, installed to /Library/Application Support/GPU NAM. Optional — the plugin's file choosers open here first." \
                 "/Library/Application Support/GPU NAM" "$CONTENT")
 
-# Not exec'd: run as a child so package.sh's EXIT trap cleans the content tree.
+[ "$NOTARIZE" = 1 ] || args+=(--no-notarize)
+
+# Not exec'd: run as a child so package.sh's EXIT trap cleans the staging tree.
 "$PULP/tools/scripts/build_combined_installer.sh" "${args[@]}"
+
+# Count ._ entries in every component's raw payload. A package that has any is
+# renamed so it cannot be mistaken for a release, and the script fails.
+PKG="$OUT/GpuNam-$VER.pkg"
+[ -f "$PKG" ] || { echo "error: the installer recipe did not write $PKG" >&2; exit 1; }
+if ! "$ROOT/scripts/check_pkg_appledouble.sh" "$PKG"; then
+  mv -f "$PKG" "$PKG.rejected"
+  echo "error: $PKG carries AppleDouble (._) entries or could not be read; moved to $PKG.rejected" >&2
+  exit 1
+fi
+echo "installer: $PKG"
