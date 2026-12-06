@@ -208,6 +208,26 @@ mkdir -p "$out"; cp "$FIXTURE_PKG" "$out/$name-$ver.pkg"
         self.assertTrue((self.out / "GpuNam-9.8.7.pkg.rejected").is_file())
         self.assertNotIn("--no-notarize", self.args.read_text().splitlines())
 
+    def test_notarize_one_proceeds_with_notarization(self):
+        p = self.package(self.clean, NOTARIZE="1")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertTrue((self.out / "GpuNam-9.8.7.pkg").is_file())
+        self.assertNotIn("--no-notarize", self.args.read_text().splitlines())
+
+    def test_malformed_notarize_is_refused_before_staging(self):
+        for value in ("yes", "2", "", "true", "01"):
+            with self.subTest(NOTARIZE=value):
+                tmpdir = Path(self.tmp.name) / f"tmp-{len(value)}-{value or 'empty'}"
+                tmpdir.mkdir()
+                p = self.package(self.clean, NOTARIZE=value, TMPDIR=str(tmpdir))
+                self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                self.assertIn("NOTARIZE must be 0 or 1", p.stderr)
+                self.assertNotIn("installer:", p.stdout)
+                # Neither the recipe nor the staging step ran.
+                self.assertFalse(self.args.exists())
+                self.assertFalse(self.out.exists())
+                self.assertEqual(list(tmpdir.iterdir()), [])
+
     def test_missing_bundle_fails_before_packaging(self):
         shutil.rmtree(self.build / "CLAP")
         p = self.package(self.clean)

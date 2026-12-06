@@ -16,7 +16,14 @@ VER="${VER:-1.2.0}"   # fallback if the version line is ever moved/renamed
 APP_ID="${APP_ID:-D10A184D5A207EAA926955447DC27E2AD965DFB8}"   # Developer ID Application
 INST_ID="${INST_ID:-0E91CD0D8592220A75AE9D13D4031E36472EE58D}" # Developer ID Installer
 OUT="${OUT:-/tmp/gpu-nam-release}"
-NOTARIZE="${NOTARIZE:-1}"                     # NOTARIZE=0 builds a signed, un-notarized test package
+# NOTARIZE=0 builds a signed, un-notarized test package; unset means 1. Any
+# other value, including an empty string, is refused before anything is staged
+# so a typo cannot quietly produce an un-notarized installer.
+NOTARIZE="${NOTARIZE-1}"
+case "$NOTARIZE" in
+  0|1) ;;
+  *) echo "error: NOTARIZE must be 0 or 1 (got '$NOTARIZE')" >&2; exit 2;;
+esac
 
 # pkgbuild records every extended attribute of a payload file as an AppleDouble
 # (._) entry, and the installer then writes those entries out beside the real
@@ -66,7 +73,7 @@ args=(--name GpuNam --version "$VER"
                 "NAM example captures (two WaveNet sizes + an LSTM) and a cabinet IR, installed to /Library/Application Support/GPU NAM. Optional — the plugin's file choosers open here first." \
                 "/Library/Application Support/GPU NAM" "$CONTENT")
 
-[ "$NOTARIZE" = 1 ] || args+=(--no-notarize)
+if [ "$NOTARIZE" = 0 ]; then args+=(--no-notarize); fi
 
 # Not exec'd: run as a child so package.sh's EXIT trap cleans the staging tree.
 "$PULP/tools/scripts/build_combined_installer.sh" "${args[@]}"
