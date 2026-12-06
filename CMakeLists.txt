@@ -90,6 +90,11 @@ endif()
 # CMAKE_PREFIX_PATH at the SDK install prefix when enabling it.
 option(GPU_NAM_USE_INSTALLED_PULP
     "Build against an installed Pulp SDK (find_package(Pulp)) instead of the ./pulp submodule" OFF)
+# The VST3 factory reports PULP_PLUGIN_VERSION, the same VERSION the plists
+# carry. Strict identity turns a literal factory version that disagrees with it
+# into a configure error rather than a warning.
+option(PULP_STRICT_PLUGIN_IDENTITY
+    "Fail configure when a literal VST3 factory version mismatches VERSION" ON)
 set(GPU_NAM_EXPECTED_PULP_VERSION "1.209.0" CACHE STRING "Exact installed Pulp package version")
 set(GPU_NAM_EXPECTED_VELLUM_VERSION "0.2.2" CACHE STRING "Exact installed Vellum package version")
 set(GPU_NAM_EXPECTED_VELLUM_GPU_RUNTIME_VERSION "0.2.2" CACHE STRING "Exact installed VellumGpuRuntime package version")
