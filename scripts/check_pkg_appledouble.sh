@@ -3,7 +3,7 @@
 # entries.
 #
 # pkgbuild records every extended attribute of a payload file as a ._ sibling
-# entry. On macOS 15 and later a file written by an app-launched process carries
+# entry. On recent macOS releases a file written by an app-launched process carries
 # com.apple.provenance, which xattr cannot remove, so a package built from such a
 # shell gains one ._ entry per file and installs them all.
 #

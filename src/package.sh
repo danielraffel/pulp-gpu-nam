@@ -21,8 +21,8 @@ NOTARIZE="${NOTARIZE:-1}"                     # NOTARIZE=0 builds a signed, un-n
 # pkgbuild records every extended attribute of a payload file as an AppleDouble
 # (._) entry, and the installer then writes those entries out beside the real
 # files. Package from staged copies with their attributes stripped, and ask the
-# copy tools not to carry attributes. On macOS 15 and later a process launched
-# from an app tags every file it writes with com.apple.provenance, which xattr
+# copy tools not to carry attributes. On recent macOS releases a process
+# launched from an app tags every file it writes with com.apple.provenance, which xattr
 # cannot remove; the payload check after the build refuses such a package.
 export COPYFILE_DISABLE=1
 STAGE="$(mktemp -d)"

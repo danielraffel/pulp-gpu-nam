@@ -62,8 +62,8 @@ directory; `NOTARIZE=0` builds a signed test package without notarizing it.
 The script packages staged copies of the bundles with their extended attributes
 stripped, then runs `scripts/check_pkg_appledouble.sh` on the result. That check
 lists each component's raw payload and fails the run if any AppleDouble (`._`)
-entry is present, renaming the package to `*.pkg.rejected`. On macOS 15 and
-later, files written by a process launched from an app (a terminal inside an
+entry is present, renaming the package to `*.pkg.rejected`. On recent macOS
+releases, files written by a process launched from an app (a terminal inside an
 editor or agent app, for example) carry `com.apple.provenance`, which `xattr`
 cannot remove and `pkgbuild` turns into one `._` entry per file. Package from a
 shell that was not launched from an app, such as an `ssh` session.
