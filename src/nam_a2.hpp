@@ -7,8 +7,8 @@
 //   1. per-layer kernel sizes (config.kernel_sizes is an array, not a scalar),
 //   2. per-layer LeakyReLU activations (config.activation is an array of
 //      {type, negative_slope} objects),
-//   3. a windowed convolutional head — config.head = {out_channels, kernel_size,
-//      bias} — over the skip accumulator, replacing A1's per-sample 1x1 head, and
+//   3. a windowed convolutional head — {out_channels, kernel_size, bias,
+//      head_dilation?} — over the skip accumulator, replacing A1's per-sample 1x1 head,
 //   4. a top-level "SlimmableContainer" holding several size variants (A2-Full,
 //      A2-Lite, ...) selected at run time by a "size" value in [0, 1].
 //
@@ -118,6 +118,7 @@ struct A2ArrayConfig {
     std::vector<A2Act> activations;     // per layer (same length)
     int head_out = 1;                   // head out_channels
     int head_kernel = 1;                // windowed head kernel (>1 in A2)
+    int head_dilation = 1;
     bool head_bias = true;
 };
 
@@ -133,7 +134,8 @@ public:
         for (std::size_t i = 0; i < cfg.dilations.size(); ++i)
             layers_[i].configure(cfg.channels, cfg.condition_size, cfg.bottleneck,
                                  cfg.kernel_sizes[i], cfg.dilations[i], cfg.activations[i]);
-        head_.configure(cfg.bottleneck, cfg.head_out, cfg.head_kernel, 1, /*bias=*/cfg.head_bias);
+        head_.configure(cfg.bottleneck, cfg.head_out, cfg.head_kernel, cfg.head_dilation,
+                        /*bias=*/cfg.head_bias);
         rc_.assign(static_cast<std::size_t>(cfg.channels), 0.0f);
         acc_.assign(static_cast<std::size_t>(cfg.bottleneck), 0.0f);
         cur_.assign(static_cast<std::size_t>(cfg.channels), 0.0f);
@@ -179,7 +181,7 @@ public:
         long rf = 0;
         for (std::size_t i = 0; i < cfg_.dilations.size(); ++i)
             rf += static_cast<long>(cfg_.kernel_sizes[i] - 1) * cfg_.dilations[i];
-        rf += static_cast<long>(cfg_.head_kernel - 1);
+        rf += static_cast<long>(cfg_.head_kernel - 1) * cfg_.head_dilation;
         return rf;
     }
 
@@ -203,16 +205,21 @@ public:
             || arr.input_size < 1 || arr.input_size > kMaxChannels || arr.condition_size < 1
             || arr.condition_size > kMaxChannels || arr.head_out < 1 || arr.head_out > kMaxChannels
             || arr.head_kernel < 1 || arr.head_kernel > kMaxKernelSize
+            || arr.head_dilation < 1 || arr.head_dilation > (1L << 16)
             || arr.kernel_sizes.size() != arr.dilations.size())
             return fail("A2 layer shape out of range");
         {
             const std::size_t C = static_cast<std::size_t>(arr.channels);
             const std::size_t B = static_cast<std::size_t>(arr.bottleneck);
             const std::size_t Z = 2 * B;   // upper bound: gated layers double the conv width
-            long rf = arr.head_kernel - 1;
+            const long head_reach = static_cast<long>(arr.head_kernel - 1) * arr.head_dilation;
+            long rf = head_reach;
+            if (rf > kMaxReceptiveField)
+                return fail("A2 receptive field exceeds " + std::to_string(kMaxReceptiveField) + " samples");
             std::size_t floats = C * static_cast<std::size_t>(arr.input_size)
                                  + static_cast<std::size_t>(arr.head_out) * B
-                                       * static_cast<std::size_t>(arr.head_kernel) * 2u;
+                                       * static_cast<std::size_t>(arr.head_kernel) * 2u
+                                 + (static_cast<std::size_t>(head_reach) + 1u) * B;
             for (std::size_t i = 0; i < arr.dilations.size(); ++i) {
                 const long k = arr.kernel_sizes[i], d = arr.dilations[i];
                 if (k < 1 || k > kMaxKernelSize || d < 1 || d > (1L << 16))
@@ -487,7 +494,7 @@ inline bool parse_submodel(const choc::value::ValueView& model, A2ArrayConfig& a
                 return fail("A2: gating is not supported");
     }
 
-    // Windowed head: {out_channels, kernel_size, bias}. Absent -> 1x1 head.
+    // A missing head uses the legacy 1x1 form. Dilation defaults to one tap per sample.
     bool hok = true;
     if (L.hasObjectMember("head") && L["head"].isObject()) {
         const choc::value::ValueView h = L["head"];
@@ -495,6 +502,8 @@ inline bool parse_submodel(const choc::value::ValueView& model, A2ArrayConfig& a
                          ? static_cast<int>(parse_int(h["out_channels"], 1, 1 << 16, hok)) : 1;
         a.head_kernel = h.hasObjectMember("kernel_size")
                             ? static_cast<int>(parse_int(h["kernel_size"], 1, 1 << 12, hok)) : 1;
+        a.head_dilation = h.hasObjectMember("head_dilation")
+                              ? static_cast<int>(parse_int(h["head_dilation"], 1, 1 << 16, hok)) : 1;
         a.head_bias = !h.hasObjectMember("bias") || h["bias"].getWithDefault<bool>(true);
     } else {
         a.head_out = L.hasObjectMember("head_size")
@@ -502,7 +511,7 @@ inline bool parse_submodel(const choc::value::ValueView& model, A2ArrayConfig& a
         a.head_kernel = 1;
         a.head_bias = L.hasObjectMember("head_bias") && L["head_bias"].getWithDefault<bool>(false);
     }
-    if (!hok) return fail("A2: head out_channels/kernel_size out of range");
+    if (!hok) return fail("A2: head out_channels/kernel_size/head_dilation out of range");
     if (a.head_out != 1) return fail("A2: head out_channels != 1 not supported");
 
     // weights (per submodel, includes the trailing head_scale). Reject non-finite
