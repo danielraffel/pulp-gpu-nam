@@ -11,10 +11,10 @@ Internal diagnostic run for GPU NAM 1.3.0 on the Apple M5 Max.
 
 | Block | CPU us/block | CPU real-time | GPU callback us | GPU worker service us |
 | ---: | ---: | ---: | ---: | ---: |
-| 64 | 4.8 | 275.7x | 14.6 | 2508.0 |
-| 128 | 12.7 | 209.9x | 26.0 | 1605.8 |
-| 256 | 24.2 | 220.7x | 50.3 | 2354.7 |
-| 512 | 39.1 | 272.9x | 121.4 | 3048.3 |
-| 1024 | 98.5 | 216.6x | 199.4 | 1572.5 |
+| 64 | 4.9 | 271.5x | 10.7 | 1491.3 |
+| 128 | 10.4 | 256.6x | 21.3 | 1489.8 |
+| 256 | 19.3 | 276.2x | 41.1 | 1431.6 |
+| 512 | 38.7 | 275.7x | 96.0 | 1533.4 |
+| 1024 | 93.4 | 228.4x | 233.9 | 1414.3 |
 
 The worker service column is not GPU elapsed time and does not establish real-time deadline behavior. NeuralAmpModelerPlugin 0.8.2 does not expose a matching GPU engine, so this receipt is a GPU NAM characterization rather than an A/B GPU comparison.
