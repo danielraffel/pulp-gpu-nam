@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.2 — 2026-12-17
+
+- Made the settings gear visibly render in the editor while preserving its existing click target.
+- Clarified the Active and Bypassed states in the settings control.
+- Added the GPU NAM version to the settings About panel.
+
 ## 1.3.1 — 2026-12-17
 
 - Updated the Pulp integration to the Vellum 0.2.6 and Pulp 1.299.0 GPU runtime generation.

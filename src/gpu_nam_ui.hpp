@@ -64,6 +64,10 @@
 #include <unordered_map>
 #include <vector>
 
+#ifndef GPU_NAM_VERSION_STRING
+#define GPU_NAM_VERSION_STRING "1.3.1"
+#endif
+
 namespace pulp::examples {
 
 #if defined(GPU_NAM_VELLUM_EDITOR)
@@ -447,10 +451,26 @@ private:
     }
 
     void paint_gear(cv::Canvas& canvas) {
-        const auto& s = svg("Gear.svg");
-        if (!s.empty())
-            canvas.draw_svg(s, sx(nam_geom::kGearX), sy(nam_geom::kGearY),
-                            ss(nam_geom::kGearSz), ss(nam_geom::kGearSz));
+        const float cx = nam_geom::kGearX + nam_geom::kGearSz * 0.5f;
+        const float cy = nam_geom::kGearY + nam_geom::kGearSz * 0.5f;
+        const float radius = nam_geom::kGearSz * 0.31f;
+        canvas.set_stroke_color(colors_.text_dim);
+        canvas.set_line_width(ss(2.0f));
+        canvas.stroke_circle(sx(cx), sy(cy), ss(radius));
+        canvas.set_stroke_color(colors_.text);
+        canvas.set_line_width(ss(2.4f));
+        for (int i = 0; i < 8; ++i) {
+            const float angle = static_cast<float>(i) * 0.785398163f;
+            const float inner = radius * 1.15f;
+            const float outer = radius * 1.55f;
+            canvas.stroke_line(sx(cx + std::cos(angle) * inner),
+                               sy(cy + std::sin(angle) * inner),
+                               sx(cx + std::cos(angle) * outer),
+                               sy(cy + std::sin(angle) * outer));
+        }
+        canvas.set_stroke_color(colors_.text_dim);
+        canvas.set_line_width(ss(1.5f));
+        canvas.stroke_circle(sx(cx), sy(cy), ss(radius * 0.36f));
     }
 
     void paint_knobs(cv::Canvas& canvas) {
@@ -721,7 +741,7 @@ private:
             help(canvas, rowL, cy, model_.engine_selection_status_text());
         else
             help(canvas, rowL, cy, "CPU (always available) or GPU (opt-in, bit-exact vs the CPU oracle).");
-        cy += 16.0f;
+        cy += 28.0f;
 
         // Output Mode as a full-width 3-segment row so Raw / Normalized / Calibrated
         // are all visible at once (not a cycling toggle). Make-up math lives in
@@ -739,7 +759,7 @@ private:
         cy += 34.0f;
         help(canvas, rowL, cy,
              "Raw = model level \xC2\xB7 Normalized = -18 dBFS \xC2\xB7 Calibrated needs loudness metadata.");
-        cy += 16.0f;
+        cy += 28.0f;
 
         // Bypass (left half) shares a row with the Slim size selector (right half).
         // Slim shows one segment per variant only for a packed SlimmableContainer
@@ -762,7 +782,10 @@ private:
             settings_slim_info_ = {sx(dotCx - 8.0f), sy(dotCy - 8.0f), ss(16.0f), ss(16.0f)};
         }
         cy += 14.0f;
-        settings_bypass_ = seg(canvas, rowL, cy, segW, byp ? "Bypassed" : "Active", byp);
+        // Active is the healthy/default state and receives the positive selected
+        // treatment. Bypassed remains visibly inactive instead of looking like a
+        // selected feature.
+        settings_bypass_ = seg(canvas, rowL, cy, segW, byp ? "Bypassed" : "Active", !byp);
         paint_focus_ring(canvas, settings_bypass_, settings_focus_index_ == 6);
         if (vc > 1) {
             const float slimL = rowL + segW + 14.0f;
@@ -803,7 +826,9 @@ private:
         section_label(canvas, ax, by, "ABOUT");
         canvas.set_fill_color(colors_.text);
         canvas.set_font("Roboto", ss(11.0f));
-        canvas.fill_text("GPU NAM \xC2\xB7 Pulp GPU audio demo", sx(ax), sy(by + 22.0f));
+        canvas.fill_text(std::string("GPU NAM ") + GPU_NAM_VERSION_STRING +
+                             " \xC2\xB7 Pulp GPU audio demo",
+                         sx(ax), sy(by + 22.0f));
         const auto g = model_.gpu_status();
         const auto delivery_label = gpu_nam_delivery_label(g.active, g.delivery);
         canvas.set_fill_color(g.active ? colors_.accent : colors_.text_dim);
