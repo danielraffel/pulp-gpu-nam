@@ -1,0 +1,12 @@
+# Changelog
+
+## 1.3.1 — 2026-12-17
+
+- Updated the Pulp integration to the Vellum 0.2.6 and Pulp 1.299.0 GPU runtime generation.
+- Added upstream provenance for NeuralAmpModelerPlugin 0.8.2 and NeuralAmpModelerCore 0.6.2.
+- Fixed A2 models with non-default `head_dilation` values.
+- Fixed the GPU-audio WaveNet shader include path used by the updated Pulp runtime.
+- Added macOS CPU and Metal benchmark receipts with matched upstream audio hashes, latency, and callback measurements.
+- Added reusable Pulp benchmark worker controls for callback timing, CPU cost, real-time ratio, output identity, RMS, and latency.
+
+Performance measurements remain internal diagnostic evidence until repeatable quiet-host runs support a release claim.
