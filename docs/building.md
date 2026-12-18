@@ -75,6 +75,14 @@ and the sample content as well as the four bundles. Run the packaging script
 from that staging tree. The installer should pass the raw payload check with
 zero AppleDouble entries across all five components.
 
+## GitHub release notes
+
+Put a single **What's new** list directly on the GitHub release page. Start
+with user-visible fixes and features. Include upstream-derived changes in the
+same list when GPU NAM actually ships them. Keep upstream version and commit
+references in the [upstream reference](../src/docs/upstream-reference.md).
+Use the corresponding `CHANGELOG.md` entry as the source for the release page.
+
 ## Tests
 
 GPU NAM ships its own test suite (it fetches a private Catch2; it does not turn on
