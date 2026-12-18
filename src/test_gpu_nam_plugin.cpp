@@ -37,6 +37,8 @@ using namespace pulp::examples;
 namespace {
 thread_local bool g_plugin_count_allocs = false;
 std::atomic<long> g_plugin_allocs{0};
+
+std::string slim_container_nam(float lo, float hi);
 }  // namespace
 void* operator new(std::size_t n) {
     if (g_plugin_count_allocs)
@@ -1573,6 +1575,34 @@ TEST_CASE("GPU NAM amps identically under any host block size", "[nam]") {
         INFO("host_block=" << hb << " max_abs_diff=" << max_abs);
         REQUIRE(max_abs < 1e-4);   // chunk-schedule-independent to the sample
     }
+}
+
+TEST_CASE("GPU NAM A2 cabinet output is independent of 96 and 128 frame callbacks",
+          "[nam][a2][ir]") {
+    constexpr double SR = 48000.0;
+    constexpr std::size_t REFERENCE_BLOCK = 128;
+    namespace fs = std::filesystem;
+
+    const auto model_path = fs::temp_directory_path() / "gpu_nam_a2_callback_parity.nam";
+    const auto ir_path = fs::temp_directory_path() / "gpu_nam_a2_callback_parity.wav";
+    std::ofstream(model_path, std::ios::binary) << slim_container_nam(2.0f, 3.0f);
+    write_ir_wav(ir_path.string(), {0.75f, 0.25f, 0.1f, 0.05f});
+
+    const auto sig = sine(4096, 0.041f, 0.3f);
+    const auto reference = run_stream_cpu_model_ir(
+        SR, REFERENCE_BLOCK, sig, model_path.string(), ir_path.string());
+    const auto candidate = run_stream_cpu_model_ir(
+        SR, 96, sig, model_path.string(), ir_path.string());
+    REQUIRE(reference.size() == candidate.size());
+
+    double max_abs = 0.0;
+    for (std::size_t i = REFERENCE_BLOCK; i < reference.size(); ++i)
+        max_abs = std::max(max_abs, std::abs(static_cast<double>(candidate[i]) - reference[i]));
+    INFO("max |96-frame - 128-frame| = " << max_abs);
+    REQUIRE(max_abs < 1e-4);
+
+    fs::remove(model_path);
+    fs::remove(ir_path);
 }
 
 TEST_CASE("GPU NAM applies a loaded cabinet IR", "[nam]") {

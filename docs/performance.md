@@ -20,6 +20,14 @@ fast tanh enabled to float rounding. Fast tanh is the setting NAM players ship
 with. At the same output, this engine is 1.7-1.9x faster on the standard capture
 and 1.1-1.2x faster on the LSTM.
 
+## Callback parity fixture
+
+The plugin test suite renders a synthetic A2 capture through a mono cabinet IR
+at 48 kHz with 96-frame and 128-frame host callbacks. The steady-state output
+matches within 1e-4 absolute error. A2 is CPU-only in this repository, so this
+fixture checks callback partitioning and cabinet handling. The GPU-versus-CPU
+parity test remains the bundled A1 WaveNet fixture.
+
 ## Method
 
 - **Host.** M5 Max on AC power, macOS 27.0.1, Apple clang 21.0.0, `-O3 -DNDEBUG`,
@@ -35,6 +43,14 @@ and 1.1-1.2x faster on the LSTM.
   published with NAM. Lite, feather and nano use the trainer's preset shapes with
   seeded random weights, so they measure compute cost, not a real amp.
 - **Block sizes.** Blocks 32 to 512 give the same speedups to within about 10%.
+
+The published measurements use interleaved cells, with each engine measured in
+the same cell. They do not use an offline A-B-B-A sequence. The TONE3000 port
+reported 8.67 versus 17.54 us median and 9.40 versus 20.23 us p95 per callback
+with that method. Those figures use a different model, cabinet and host setup,
+so this repository does not treat them as a replacement for its existing CPU
+baseline. A future baseline can use A-B-B-A ordering and report the model,
+cabinet, sample rate, callback size, median and p95 together.
 
 Full results for this release, at blocks 32-512 (median us per block):
 
