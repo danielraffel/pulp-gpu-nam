@@ -95,7 +95,7 @@ option(GPU_NAM_USE_INSTALLED_PULP
 # into a configure error rather than a warning.
 option(PULP_STRICT_PLUGIN_IDENTITY
     "Fail configure when a literal VST3 factory version mismatches VERSION" ON)
-set(GPU_NAM_EXPECTED_PULP_VERSION "1.209.0" CACHE STRING "Exact installed Pulp package version")
+set(GPU_NAM_EXPECTED_PULP_VERSION "1.299.0" CACHE STRING "Exact installed Pulp package version")
 set(GPU_NAM_EXPECTED_VELLUM_VERSION "0.2.6" CACHE STRING "Exact installed Vellum package version")
 set(GPU_NAM_EXPECTED_VELLUM_GPU_RUNTIME_VERSION "0.2.6" CACHE STRING "Exact installed VellumGpuRuntime package version")
 
