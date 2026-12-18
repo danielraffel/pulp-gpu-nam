@@ -69,7 +69,7 @@ the CPU-to-GPU round trip is paid once per block. More: [docs/how-it-works.md](d
 
 ```bash
 git clone https://github.com/danielraffel/pulp-gpu-nam.git && cd pulp-gpu-nam
-git submodule update --init --recursive
+git submodule update --init pulp
 ./scripts/fetch-sdks.sh            # VST3 + AU SDKs (CLAP and standalone need none)
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target GpuNam_Standalone GpuNam_CLAP GpuNam_VST3 GpuNam_AU -j8

@@ -12,7 +12,7 @@ Pulp's own build.
 # 1. Clone with the Pulp submodule
 git clone https://github.com/danielraffel/pulp-gpu-nam.git
 cd pulp-gpu-nam
-git submodule update --init --recursive
+git submodule update --init pulp
 
 # Already have a checkout? Make extra working copies with
 #   scripts/new-worktree.sh <name> [<ref>] [-b <branch>]
@@ -31,6 +31,9 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 #    an SDK for)
 cmake --build build --target GpuNam_Standalone GpuNam_CLAP GpuNam_VST3 GpuNam_AU -j8
 ```
+
+The build only needs the direct Pulp submodule. Pulp's nested planning
+repository is optional.
 
 Pulp is built lean from the submodule (its own examples, tests, and CLIs are
 skipped when it's consumed this way); the first build compiles the Pulp SDK, so
