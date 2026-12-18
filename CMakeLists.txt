@@ -3,7 +3,7 @@
 # Pulp is vendored as a git submodule at ./pulp, pinned to a known commit. After
 # cloning this repo, fetch it with:
 #
-#   git submodule update --init --recursive
+#   git submodule update --init pulp
 #
 # The submodule provides the Pulp static libraries, its CMake helpers
 # (pulp_add_plugin, PulpBundleRelocatable), and the generalized GPU WaveNet
@@ -162,7 +162,7 @@ else()
     if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/pulp/CMakeLists.txt")
         message(FATAL_ERROR
             "The Pulp submodule is missing. From the repo root run:\n"
-            "  git submodule update --init --recursive\n"
+            "  git submodule update --init pulp\n"
             "Or configure with -DGPU_NAM_USE_INSTALLED_PULP=ON to build against an "
             "installed Pulp SDK (set CMAKE_PREFIX_PATH to its install prefix).")
     endif()
