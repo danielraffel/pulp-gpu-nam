@@ -3,6 +3,7 @@
 ## 1.3.3 — Unreleased
 
 - Updated the macOS build to Pulp 1.300.1 with Vellum 0.2.6.
+- Fixed source builds that use Pulp as a submodule. The build no longer needs Pulp's optional planning repository.
 
 ## 1.3.2 — 2026-12-17
 
