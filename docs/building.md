@@ -68,6 +68,13 @@ editor or agent app, for example) carry `com.apple.provenance`, which `xattr`
 cannot remove and `pkgbuild` turns into one `._` entry per file. Package from a
 shell that was not launched from an app, such as an `ssh` session.
 
+If the checkout or bundles already carry provenance, stream the packaging
+inputs through `tar --no-xattrs --no-mac-metadata` into a fresh staging directory
+created by the SSH session. Include the packaging script, its Pulp helpers,
+and the sample content as well as the four bundles. Run the packaging script
+from that staging tree. The installer should pass the raw payload check with
+zero AppleDouble entries across all five components.
+
 ## Tests
 
 GPU NAM ships its own test suite (it fetches a private Catch2; it does not turn on
