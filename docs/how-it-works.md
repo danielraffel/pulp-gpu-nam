@@ -74,6 +74,18 @@ graph, and the GPU primitive. The integration boundary is deliberately thin: the
 plugin depends only on Pulp's public targets (`pulp::render`, `pulp::gpu-audio`,
 `pulp::signal`, `pulp::view`, `pulp::canvas`, `pulp::runtime`).
 
+Cabinet files use Pulp's `audio::read_impulse_response` and
+`signal::PartitionedConvolver`. They do not pass through
+`ZeroLatencyConvolverT`, whose ingest policy removes DC and trims or fades the
+impulse. The calibrated-cabinet limitation described for that Pulp type does
+not apply to this loading path.
+
+The current editor is the existing native Pulp view and canvas implementation.
+Future editor changes should use Pulp's editor-host contract and Vellum's
+`EditorFactory` when the installed SDK provides it. This repository already
+has a conditional Vellum integration path, but this documentation update does
+not change the current editor.
+
 ## Repository layout
 
 ```
