@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.3 — Unreleased
+
+- Updated the macOS build to Pulp 1.300.1 with Vellum 0.2.6.
+
 ## 1.3.2 — 2026-12-17
 
 - Made the settings gear visibly render in the editor while preserving its existing click target.
