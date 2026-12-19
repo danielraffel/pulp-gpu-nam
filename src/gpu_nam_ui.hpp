@@ -738,10 +738,10 @@ private:
         paint_focus_ring(canvas, settings_engine_gpu_, settings_focus_index_ == 2);
         cy += 34.0f;
         if (bound_at_preparation)
-            help(canvas, rowL, cy, model_.engine_selection_status_text());
+            help(canvas, rowL, cy + 12.0f, model_.engine_selection_status_text());
         else
-            help(canvas, rowL, cy, "CPU (always available) or GPU (opt-in, bit-exact vs the CPU oracle).");
-        cy += 28.0f;
+            help(canvas, rowL, cy + 12.0f, "CPU (always available) or GPU (opt-in, bit-exact vs the CPU oracle).");
+        cy += 44.0f;
 
         // Output Mode as a full-width 3-segment row so Raw / Normalized / Calibrated
         // are all visible at once (not a cycling toggle). Make-up math lives in
@@ -757,9 +757,9 @@ private:
         paint_focus_ring(canvas, settings_output_norm_, settings_focus_index_ == 4);
         paint_focus_ring(canvas, settings_output_cal_, settings_focus_index_ == 5);
         cy += 34.0f;
-        help(canvas, rowL, cy,
+        help(canvas, rowL, cy + 12.0f,
              "Raw = model level \xC2\xB7 Normalized = -18 dBFS \xC2\xB7 Calibrated needs loudness metadata.");
-        cy += 28.0f;
+        cy += 44.0f;
 
         // Bypass (left half) shares a row with the Slim size selector (right half).
         // Slim shows one segment per variant only for a packed SlimmableContainer
@@ -806,7 +806,7 @@ private:
 
         // Bottom: Model (left) + About (right), like the reference's Model-Info /
         // About blocks.
-        const float by = y + h - 74.0f;
+        const float by = y + h - 58.0f;
         section_label(canvas, rowL, by, "MODEL");
         canvas.set_fill_color(colors_.text);
         canvas.set_font("Roboto", ss(11.0f));
