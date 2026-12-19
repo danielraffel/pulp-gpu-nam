@@ -692,8 +692,8 @@ private:
     // input-calibration; ours carries the GPU demo's Engine + Bypass, since that
     // is what this demo adds.
     void paint_settings(cv::Canvas& canvas) {
-        const float x = 34.0f, y = 34.0f;
-        const float w = nam_geom::kW - 68.0f, h = nam_geom::kH - 68.0f;
+        const float x = 34.0f, y = 24.0f;
+        const float w = nam_geom::kW - 68.0f, h = nam_geom::kH - 48.0f;
         // Dim the face, then draw the page.
         canvas.set_fill_color(colors_.overlay.with_alpha(0.55f));
         canvas.fill_rect(sx(0), sy(0), ss(nam_geom::kW), ss(nam_geom::kH));
