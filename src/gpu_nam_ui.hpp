@@ -659,7 +659,7 @@ private:
         canvas.set_fill_color(loaded ? colors_.text : colors_.text_dim);
         canvas.set_font("Roboto", ss(11.0f));
         canvas.set_text_align(cv::TextAlign::center);
-        canvas.fill_text(label, sx(fx + w * 0.5f + 20.0f), sy(mid + 3.8f));
+        canvas.fill_text(label, sx(fx + w * 0.5f), sy(mid + 3.8f));
         canvas.set_text_align(cv::TextAlign::left);
         return {sx(fx), sy(top), ss(w), ss(h)};
     }
