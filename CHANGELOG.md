@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.4 — 2026-12-18
+
+- Centered selected model and IR names in their file fields.
+- Added spacing between settings controls, help text, Bypass, and the Model/About metadata.
+- Kept GPU audio selectable through the Pulp GPU engine path.
+
 ## 1.3.3 — Unreleased
 
 - Updated the macOS build to Pulp 1.300.1 with Vellum 0.2.6.
