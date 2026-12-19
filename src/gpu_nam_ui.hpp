@@ -806,7 +806,7 @@ private:
 
         // Bottom: Model (left) + About (right), like the reference's Model-Info /
         // About blocks.
-        const float by = y + h - 58.0f;
+        const float by = y + h - 40.0f;
         section_label(canvas, rowL, by, "MODEL");
         canvas.set_fill_color(colors_.text);
         canvas.set_font("Roboto", ss(11.0f));
