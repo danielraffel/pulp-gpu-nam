@@ -22,8 +22,7 @@
 // and pipeline delay and is shared by CPU/GPU paths to preserve host PDC.
 // Backend presence or worker activity alone never proves selected GPU audio.
 //
-// The native GPU front-end (input→output transfer curve + gain/mix/engine
-// controls, rendered through canvas/Skia/Dawn) is in gpu_nam_ui.hpp.
+// The native GPU front-end is in gpu_nam_ui.hpp.
 
 #include "gpu_nam.hpp"
 #include "gpu_nam_engine.hpp"
@@ -103,12 +102,6 @@ namespace pulp::examples {
 // or with an extreme value, get no more than this much gain/cut).
 inline constexpr float kNormalizeTargetDb = -18.0f;
 inline constexpr float kNormalizeMaxAbsDb = 24.0f;
-
-// Static input→output transfer ("amp character") curve. kCurvePoints output
-// levels for inputs swept linearly across [-kCurveRange, +kCurveRange].
-inline constexpr int kCurvePoints = 97;
-inline constexpr float kCurveRange = 1.0f;
-using TransferCurve = std::array<float, kCurvePoints>;
 
 // Path / resource resolution (default model, installed sample content, UI assets)
 // lives in gpu_nam_paths.hpp, shared with the editor's file choosers.
@@ -507,17 +500,6 @@ public:
         return cpu ? cpu->model[0].tanh_mode() : nam::TanhMode::Exact;
     }
 
-    /// Snapshot of the input→output transfer ("amp character") curve. UI-thread
-    /// only — never the audio thread.
-    TransferCurve transfer_curve_snapshot() const {
-        std::lock_guard<std::mutex> lock(model_mutex_);
-        return transfer_curve_;
-    }
-    /// Monotonic counter bumped each time the model (and its curve) changes.
-    std::uint32_t model_generation() const {
-        return model_generation_.load(std::memory_order_relaxed);
-    }
-
     /// Live {input, output} meter levels in dBFS (peak with fast-attack/
     /// slow-release ballistics). Published from the audio thread; UI reads.
     /// −120 dB is the noise floor / silence sentinel.
@@ -645,7 +627,6 @@ public:
             model_name_ = ok ? gpu_nam_basename(path) : std::string("(no model)");
             model_arch_ = ok ? model.arch_name() : "none";
         }
-        recompute_transfer_curve();
 
         // Inline CPU engine: per-channel copies of the model. Published for the
         // audio thread via cpu_active_ (built/freed only off the audio thread).
@@ -1478,35 +1459,6 @@ private:
         cpu_active_.store(current_cpu_.get(), std::memory_order_seq_cst);
     }
 
-    // Compute the static input→output transfer curve on a fresh model copy: for
-    // each swept input level, settle a reset model on that constant and take the
-    // last output. Publishes under model_mutex_ + bumps model_generation_. UI/
-    // worker-thread only (never the audio thread).
-    void recompute_transfer_curve() {
-        nam::NamRuntime m;
-        {
-            std::lock_guard<std::mutex> lock(model_mutex_);
-            m = model_;
-        }
-        m.set_tanh_mode(kCpuTanhMode);   // draw what the CPU engine plays
-        TransferCurve curve{};
-        if (loaded_ok_ && m.ok()) {
-            constexpr int settle = 1024;
-            for (int p = 0; p < kCurvePoints; ++p) {
-                const float x = -kCurveRange + 2.0f * kCurveRange * p / (kCurvePoints - 1);
-                m.reset();
-                float y = 0.0f;
-                for (int i = 0; i < settle; ++i) y = m.process_sample(x);
-                curve[static_cast<std::size_t>(p)] = std::isfinite(y) ? y : 0.0f;
-            }
-        }
-        {
-            std::lock_guard<std::mutex> lock(model_mutex_);
-            transfer_curve_ = curve;
-        }
-        model_generation_.fetch_add(1, std::memory_order_relaxed);
-    }
-
     // Peak meter with fast-attack / slow-release ballistics, per block. Input is
     // the raw (pre-gain) signal; output is the post-mix result. Audio-thread only.
     void publish_meters(const audio::BufferView<const float>& input,
@@ -1693,7 +1645,6 @@ private:
                     // tears down the GPU stack and returns — the fixed latency ring
                     // keeps dry/wet aligned on the CPU path.
                     if (device_available_) rebuild_gpu_stack(m);
-                    recompute_transfer_curve();
                 } else {
                     runtime::log_error("GPU NAM: load_model('{}') failed ({}).", path, err);
                 }
@@ -1729,7 +1680,6 @@ private:
                     }
                     if (changed) {
                         rebuild_cpu_engine(m);
-                        recompute_transfer_curve();
                     }
                 }
             }
@@ -1913,8 +1863,6 @@ private:
     std::atomic<int> model_variant_count_{1};
     float last_applied_size_ = 1.0f;
     std::atomic<bool> user_model_loaded_{false};
-    TransferCurve transfer_curve_{};
-    std::atomic<std::uint32_t> model_generation_{0};
 
     // Live peak meters (audio thread writes, UI reads). in_env_/out_env_ are
     // audio-thread-only envelope state; the dB atomics are the published values.
