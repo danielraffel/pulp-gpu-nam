@@ -873,35 +873,30 @@ public:
             }
         }
 
-        // Emit n samples per channel: wet from the primed output FIFO, dry delayed
-        // by the fixed total latency so they stay aligned under either engine.
-        for (std::size_t ch = 0; ch < ch_count && ch < kChannels; ++ch) {
-            const float* in = ch < input.num_channels() ? input.channel(ch).data() : nullptr;
-            float* out = output.channel(ch).data();
-            const float* wet_src = resample_active_ ? out_host_[ch].data() : out_buf_[ch].data();
-            const std::size_t avail = resample_active_ ? out_host_len_[ch] : out_len_[ch];
-            const std::size_t delay = dry_ring_[ch].size();
-            for (std::size_t i = 0; i < n; ++i) {
-                // DC-block the wet stream once per sample, in order, before it reaches
-                // the mix/meters — covers both the CPU and GPU engines.
-                const float wet_i = dc_[ch].process(i < avail ? wet_src[i] : 0.0f);
-                const float dry_i = delay > 0 ? dry_ring_[ch][dry_pos_[ch]] : (in ? in[i] : 0.0f);
-                if (delay > 0) {
-                    dry_ring_[ch][dry_pos_[ch]] = in ? in[i] : 0.0f;
-                    if (++dry_pos_[ch] == delay) dry_pos_[ch] = 0;
+        // Both internal lanes produce wet samples even when the host exposes
+        // one output. Consume both timelines before appending the next block.
+        for (std::size_t ch = 0; ch < kChannels; ++ch) {
+            auto& wet_buffer = resample_active_ ? out_host_[ch] : out_buf_[ch];
+            auto& available = resample_active_ ? out_host_len_[ch] : out_len_[ch];
+            if (ch < ch_count) {
+                const float* in = ch < input.num_channels() ? input.channel(ch).data() : nullptr;
+                float* out = output.channel(ch).data();
+                const std::size_t delay = dry_ring_[ch].size();
+                for (std::size_t i = 0; i < n; ++i) {
+                    const float wet_i = dc_[ch].process(i < available ? wet_buffer[i] : 0.0f);
+                    const float dry_i = delay > 0 ? dry_ring_[ch][dry_pos_[ch]] : (in ? in[i] : 0.0f);
+                    if (delay > 0) {
+                        dry_ring_[ch][dry_pos_[ch]] = in ? in[i] : 0.0f;
+                        if (++dry_pos_[ch] == delay) dry_pos_[ch] = 0;
+                    }
+                    out[i] = (1.0f - mix) * dry_i + mix * out_gain * wet_i;
                 }
-                out[i] = (1.0f - mix) * dry_i + mix * out_gain * wet_i;
             }
-            const std::size_t consumed = n < avail ? n : avail;
-            if (resample_active_) {
-                std::memmove(out_host_[ch].data(), out_host_[ch].data() + consumed,
-                             (out_host_len_[ch] - consumed) * sizeof(float));
-                out_host_len_[ch] -= consumed;
-            } else {
-                std::memmove(out_buf_[ch].data(), out_buf_[ch].data() + consumed,
-                             (out_len_[ch] - consumed) * sizeof(float));
-                out_len_[ch] -= consumed;
-            }
+            const auto consumed = std::min(n, available);
+            available -= consumed;
+            if (available != 0)
+                std::memmove(wet_buffer.data(), wet_buffer.data() + consumed,
+                             available * sizeof(float));
         }
 
         publish_meters(input, output, n);
