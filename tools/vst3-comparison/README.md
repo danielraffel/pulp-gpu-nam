@@ -1,0 +1,37 @@
+# Repeatable VST3 comparison
+
+The launcher supplies model and state fixtures to the Pulp benchmark worker.
+Pulp runs fresh processes, alternates plugin order, and saves its controls,
+measurements, and verdict. The launcher also records model, state, and
+executable hashes and any embedded build provenance.
+
+Run on macOS with Python 3 and a Pulp CLI that reports
+`worker_available: true` from `pulp bench env --json`.
+
+```sh
+python3 tools/vst3-comparison/run.py \
+  --pulp /path/to/pulp-cpp \
+  --candidate /path/to/new/GpuNam.vst3 \
+  --reference /path/to/released/GpuNam.vst3 \
+  --model src/models/example.nam \
+  --out reports/local-vst3 \
+  --bit-identical
+```
+
+Both GPU NAM bundles use the specified model via `GPU_NAM_MODEL`. The
+default engine is CPU. Use native state fixtures when comparing a configuration
+that differs from the shipping defaults. For the official
+NeuralAmpModelerPlugin 0.8.2 VST3, use `--upstream-v082-state` to set the
+same model and the upstream default controls. For another upstream version,
+capture its native component state and pass it with `--reference-state`.
+
+The default run uses 48 kHz stereo and 64-, 128-, and 512-frame callbacks.
+Use `--blocks 512` to run one configuration. Reuse the same model, worker,
+build settings and host conditions for release comparisons. The output
+folder holds `inputs.json`, the stimulus, and the coordinator's report and
+raw rows under `run/`.
+
+If a control fails, the coordinator withholds its verdict. Inspect the report
+for output, latency, and control differences. Callback measurements for
+non-equivalent renders describe the tested workload and cannot establish a
+performance ranking.
