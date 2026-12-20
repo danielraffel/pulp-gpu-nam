@@ -2241,9 +2241,12 @@ TEST_CASE("GPU NAM resets to fresh CPU audio after its Cloud worker fails",
         REQUIRE(driver.block_io(input, 0) == reference_driver.block_io(input, 0));
     }
     store.set_value(kEngine, 0.0f);
-    driver.pump(4, 5);
+    for (int i = 0; i < 4; ++i)
+        REQUIRE(driver.block_io(input, 5) == reference_driver.block_io(input, 0));
     store.set_value(kEngine, 1.0f);
-    REQUIRE_FALSE(pump_until(driver, 20, 5, [&] { return proc.gpu_engine_active(); }));
+    for (int i = 0; i < 20; ++i)
+        REQUIRE(driver.block_io(input, 5) == reference_driver.block_io(input, 0));
+    REQUIRE_FALSE(proc.gpu_engine_active());
     REQUIRE(proc.latency_samples() == latency);
     reference.release();
     proc.release();
