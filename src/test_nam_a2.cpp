@@ -57,7 +57,7 @@ std::string floats_json(const std::vector<float>& w) {
 // are treated as inactive), plus the flat weights (trailing scalar = head_scale).
 std::string a2_submodel(int channels, const std::vector<int>& kernel_sizes,
                         const std::vector<int>& dilations, float slope, int head_kernel,
-                        const std::vector<float>& weights) {
+                        const std::vector<float>& weights, int head_dilation = 1) {
     std::string ks = "[";
     for (std::size_t i = 0; i < kernel_sizes.size(); ++i)
         ks += std::to_string(kernel_sizes[i]) + (i + 1 < kernel_sizes.size() ? "," : "");
@@ -78,6 +78,7 @@ std::string a2_submodel(int channels, const std::vector<int>& kernel_sizes,
            + ",\"bottleneck\":" + std::to_string(channels)
            + ",\"kernel_sizes\":" + ks + ",\"dilations\":" + dl + ",\"activation\":" + act
            + ",\"head\":{\"out_channels\":1,\"kernel_size\":" + std::to_string(head_kernel)
+           + (head_dilation != 1 ? ",\"head_dilation\":" + std::to_string(head_dilation) : "")
            + ",\"bias\":true}}],\"head_scale\":1.0},\"weights\":" + floats_json(weights) + "}";
 }
 
@@ -139,6 +140,39 @@ TEST_CASE("A2 windowed head (kernel 2) convolves causally over time", "[nam][a2]
     for (std::size_t i = 0; i < in.size(); ++i)
         CHECK_THAT(m.process_sample(in[i]), WithinAbs(golden[i], 1e-6));
     std::filesystem::remove(path);
+}
+
+TEST_CASE("A2 head dilation spaces the taps and clears their history on reset", "[nam][a2]") {
+    // The layer is an identity. Head weights are ordered oldest to newest,
+    // so the output is 2*x[n-3] + 3*x[n].
+    const std::vector<float> weights = {1, 1, 0, 0, 1, 0, 2, 3, 0, 1};
+    const auto root = choc::json::parse(a2_submodel(1, {1}, {1}, 1.0f, 2, weights, 3));
+    A2ArrayConfig config;
+    std::vector<float> parsed_weights;
+    double sample_rate = 0.0;
+    std::string error;
+    REQUIRE(detail_a2::parse_submodel(root, config, parsed_weights, sample_rate, &error));
+    A2Model model;
+    REQUIRE(model.build(config, parsed_weights, sample_rate, &error));
+    CHECK(model.receptive_field() == 3);
+    CHECK(model.process_sample(1.0f) == 3.0f);
+    CHECK(model.process_sample(0.0f) == 0.0f);
+    CHECK(model.process_sample(0.0f) == 0.0f);
+    CHECK(model.process_sample(0.0f) == 2.0f);
+
+    CHECK(model.process_sample(1.0f) == 3.0f);
+    model.reset();
+    for (int i = 0; i < 4; ++i) CHECK(model.process_sample(0.0f) == 0.0f);
+}
+
+TEST_CASE("A2 rejects invalid or excessive head dilation", "[nam][a2]") {
+    NamA2 model;
+    std::string error;
+    CHECK_FALSE(model.build(choc::json::parse(a2_submodel(1, {1}, {1}, 1.0f, 2, {}, 0)), &error));
+    CHECK_THAT(error, ContainsSubstring("head_dilation"));
+
+    CHECK_FALSE(model.build(choc::json::parse(a2_submodel(1, {1}, {1}, 1.0f, 18, {}, 65536)), &error));
+    CHECK_THAT(error, ContainsSubstring("receptive field"));
 }
 
 TEST_CASE("A2 SlimmableContainer defaults to full, set_size selects a variant", "[nam][a2]") {

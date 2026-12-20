@@ -12,7 +12,7 @@ Pulp's own build.
 # 1. Clone with the Pulp submodule
 git clone https://github.com/danielraffel/pulp-gpu-nam.git
 cd pulp-gpu-nam
-git submodule update --init --recursive
+git submodule update --init pulp
 
 # Already have a checkout? Make extra working copies with
 #   scripts/new-worktree.sh <name> [<ref>] [-b <branch>]
@@ -31,6 +31,9 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 #    an SDK for)
 cmake --build build --target GpuNam_Standalone GpuNam_CLAP GpuNam_VST3 GpuNam_AU -j8
 ```
+
+The build only needs the direct Pulp submodule. Pulp's nested planning
+repository is optional.
 
 Pulp is built lean from the submodule (its own examples, tests, and CLIs are
 skipped when it's consumed this way); the first build compiles the Pulp SDK, so
@@ -67,6 +70,21 @@ releases, files written by a process launched from an app (a terminal inside an
 editor or agent app, for example) carry `com.apple.provenance`, which `xattr`
 cannot remove and `pkgbuild` turns into one `._` entry per file. Package from a
 shell that was not launched from an app, such as an `ssh` session.
+
+If the checkout or bundles already carry provenance, stream the packaging
+inputs through `tar --no-xattrs --no-mac-metadata` into a fresh staging directory
+created by the SSH session. Include the packaging script, its Pulp helpers,
+and the sample content as well as the four bundles. Run the packaging script
+from that staging tree. The installer should pass the raw payload check with
+zero AppleDouble entries across all five components.
+
+## GitHub release notes
+
+Put a single **What's new** list directly on the GitHub release page. Start
+with user-visible fixes and features. Include upstream-derived changes in the
+same list when GPU NAM actually ships them. Keep upstream version and commit
+references in the [upstream reference](../src/docs/upstream-reference.md).
+Use the corresponding `CHANGELOG.md` entry as the source for the release page.
 
 ## Tests
 
