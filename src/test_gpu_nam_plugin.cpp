@@ -1019,6 +1019,59 @@ TEST_CASE("GPU NAM bypass delay wraps and resets at an off-model sample rate",
     proc.release();
 }
 
+TEST_CASE("GPU NAM mono output drains both internal wet lanes",
+          "[nam][mono][ir]") {
+    namespace fs = std::filesystem;
+    constexpr std::size_t frames = 24 * 512;
+    const auto left = sine(frames, 0.057f, 0.4f);
+    const auto right = sine(frames, 0.089f, 0.3f);
+    const auto cabinet = fs::path(GPU_NAM_MODELS_DIR) / "cabinet.wav";
+    REQUIRE(fs::exists(cabinet));
+
+    for (const double rate : {44100.0, 48000.0}) {
+        for (const std::size_t block : {97u, 512u}) {
+            for (const int input_channels : {1, 2}) {
+                CAPTURE(rate, block, input_channels);
+                auto render = [&](int output_channels) {
+                    pulp::state::StateStore store;
+                    GpuNamProcessor proc;
+                    proc.set_state_store(&store);
+                    proc.define_parameters(store);
+                    proc.load_ir(cabinet.string());
+                    pulp::format::PrepareContext ctx;
+                    ctx.sample_rate = rate;
+                    ctx.max_buffer_size = static_cast<int>(block);
+                    ctx.input_channels = input_channels;
+                    ctx.output_channels = output_channels;
+                    proc.prepare(ctx);
+                    REQUIRE(proc.latency_samples() > 0);
+
+                    std::vector<float> output(frames), second_channel(block);
+                    pulp::midi::MidiBuffer midi_in, midi_out;
+                    pulp::format::ProcessContext process_ctx;
+                    process_ctx.sample_rate = rate;
+                    for (std::size_t offset = 0; offset < frames; offset += block) {
+                        const auto count = std::min(block, frames - offset);
+                        const float* in[] = {left.data() + offset, right.data() + offset};
+                        float* out[] = {output.data() + offset, second_channel.data()};
+                        pulp::audio::BufferView<const float> input(in, input_channels, count);
+                        pulp::audio::BufferView<float> wet(out, output_channels, count);
+                        process_ctx.num_samples = static_cast<int>(count);
+                        proc.process(wet, input, midi_in, midi_out, process_ctx);
+                    }
+                    proc.release();
+                    return output;
+                };
+                const auto mono = render(1);
+                const auto stereo_left = render(2);
+                REQUIRE(all_finite(mono));
+                REQUIRE(signal_rms(mono) > 0.01f);
+                REQUIRE(mono == stereo_left);
+            }
+        }
+    }
+}
+
 TEST_CASE("GPU NAM noise gate attenuates a sub-threshold signal", "[nam]") {
     constexpr std::size_t BLOCK = GpuNamProcessor::kInternalBlock;
     constexpr double SR = 48000.0;
