@@ -990,6 +990,35 @@ TEST_CASE("GPU NAM direct path shares one inference and stays bit-exact on diver
     REQUIRE(diverged > 1e-3);
 }
 
+TEST_CASE("GPU NAM bypass delay wraps and resets at an off-model sample rate",
+          "[nam][reset]") {
+    constexpr std::size_t block = 97;
+    constexpr double sample_rate = 44100.0;
+    GpuNamProcessor proc;
+    pulp::state::StateStore store;
+    prepare_proc(proc, store, sample_rate, block, /*engine=*/0.0f);
+    store.set_value(kBypass, 1.0f);
+    Driver driver(proc, block, sample_rate);
+    REQUIRE(proc.latency_samples() > 0);
+    const auto latency = static_cast<std::size_t>(proc.latency_samples());
+    REQUIRE(latency % block != 0);
+
+    const auto input = sine(4 * latency + block);
+    for (int pass = 0; pass < 2; ++pass) {
+        for (std::size_t offset = 0; offset + block <= input.size(); offset += block) {
+            driver.pctx.reset_requested = pass == 1 && offset == 0;
+            driver.process_block({input.begin() + offset, input.begin() + offset + block});
+            for (std::size_t i = 0; i < block; ++i) {
+                const auto frame = offset + i;
+                const float expected = frame < latency ? 0.0f : input[frame - latency];
+                REQUIRE(driver.out_l[i] == expected);
+                REQUIRE(driver.out_r[i] == expected);
+            }
+        }
+    }
+    proc.release();
+}
+
 TEST_CASE("GPU NAM noise gate attenuates a sub-threshold signal", "[nam]") {
     constexpr std::size_t BLOCK = GpuNamProcessor::kInternalBlock;
     constexpr double SR = 48000.0;

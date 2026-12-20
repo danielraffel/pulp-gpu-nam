@@ -891,7 +891,7 @@ public:
                 const float dry_i = delay > 0 ? dry_ring_[ch][dry_pos_[ch]] : (in ? in[i] : 0.0f);
                 if (delay > 0) {
                     dry_ring_[ch][dry_pos_[ch]] = in ? in[i] : 0.0f;
-                    dry_pos_[ch] = (dry_pos_[ch] + 1) % delay;
+                    if (++dry_pos_[ch] == delay) dry_pos_[ch] = 0;
                 }
                 out[i] = (1.0f - mix) * dry_i + mix * out_gain * wet_i;
             }
@@ -1160,7 +1160,7 @@ private:
             const float in = wet_[i];
             wet_[i] = ring[pos];
             ring[pos] = in;
-            pos = (pos + 1) % d;
+            if (++pos == d) pos = 0;
         }
     }
 
