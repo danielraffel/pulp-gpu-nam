@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Reduced model preparation and replacement work by removing an unused transfer-curve calculation.
+- Reduced CPU work in the dry and wet delay rings while preserving reported latency and audio output.
+- Kept fallback audio continuous if the GPU worker loses its device or editor surface.
+- Added a rerunnable VST3 comparison for release builds.
+
 ## 1.3.4 — 2026-12-18
 
 - Centered selected model and IR names in their file fields.
