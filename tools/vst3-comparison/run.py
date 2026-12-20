@@ -66,8 +66,8 @@ def main():
         blocks = [int(block) for block in args.blocks.split(",")]
         if any(block < 1 or block > 800 for block in blocks):
             parser.error("--blocks must contain positive integers up to 800 for the stereo worker")
-        if args.pairs < 1:
-            parser.error("--pairs must be positive")
+        if not 30 <= args.pairs <= 10_000:
+            parser.error("--pairs must be between 30 and 10000")
         candidate = args.candidate.resolve(strict=True)
         reference = args.reference.resolve(strict=True)
         model = args.model.resolve(strict=True)
