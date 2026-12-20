@@ -16,7 +16,7 @@ ext="$here/pulp/external"
 
 if [[ ! -d "$here/pulp/.git" && ! -f "$here/pulp/.git" ]]; then
   echo "error: the Pulp submodule isn't checked out. Run:" >&2
-  echo "  git submodule update --init --recursive" >&2
+  echo "  git submodule update --init pulp" >&2
   exit 1
 fi
 mkdir -p "$ext"

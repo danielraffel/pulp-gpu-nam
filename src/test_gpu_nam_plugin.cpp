@@ -990,6 +990,35 @@ TEST_CASE("GPU NAM direct path shares one inference and stays bit-exact on diver
     REQUIRE(diverged > 1e-3);
 }
 
+TEST_CASE("GPU NAM bypass delay wraps and resets at an off-model sample rate",
+          "[nam][reset]") {
+    constexpr std::size_t block = 97;
+    constexpr double sample_rate = 44100.0;
+    GpuNamProcessor proc;
+    pulp::state::StateStore store;
+    prepare_proc(proc, store, sample_rate, block, /*engine=*/0.0f);
+    store.set_value(kBypass, 1.0f);
+    Driver driver(proc, block, sample_rate);
+    REQUIRE(proc.latency_samples() > 0);
+    const auto latency = static_cast<std::size_t>(proc.latency_samples());
+    REQUIRE(latency % block != 0);
+
+    const auto input = sine(4 * latency + block);
+    for (int pass = 0; pass < 2; ++pass) {
+        for (std::size_t offset = 0; offset + block <= input.size(); offset += block) {
+            driver.pctx.reset_requested = pass == 1 && offset == 0;
+            driver.process_block({input.begin() + offset, input.begin() + offset + block});
+            for (std::size_t i = 0; i < block; ++i) {
+                const auto frame = offset + i;
+                const float expected = frame < latency ? 0.0f : input[frame - latency];
+                REQUIRE(driver.out_l[i] == expected);
+                REQUIRE(driver.out_r[i] == expected);
+            }
+        }
+    }
+    proc.release();
+}
+
 TEST_CASE("GPU NAM noise gate attenuates a sub-threshold signal", "[nam]") {
     constexpr std::size_t BLOCK = GpuNamProcessor::kInternalBlock;
     constexpr double SR = 48000.0;
@@ -2108,3 +2137,118 @@ TEST_CASE("GPU NAM host reset is exact and allocation-free for LSTM and A2 model
     }
     std::filesystem::remove(a2);
 }
+
+#if !defined(GPU_NAM_EXPERIMENTAL_STAMPED_WAVENET) && !defined(GPU_NAM_EXPERIMENTAL_SHARED_WAVENET_SESSION)
+TEST_CASE("Cloud worker failure leaves callback fallback history intact", "[nam][gpu][surface-lease]") {
+    constexpr unsigned block = 128;
+    auto surface = pulp::render::GpuSurface::create_dawn();
+    pulp::render::GpuSurface::Config config;
+    config.width = config.height = 1;
+    if (!surface || !surface->initialize(config)) {
+        WARN("No GPU surface available for the Cloud ownership test");
+        return;
+    }
+
+    nam::NamModel model;
+    std::string error;
+    REQUIRE(nam::load_nam(GPU_NAM_DEFAULT_MODEL_PATH, model, &error));
+    GpuNamSurfaceLeaseSource source;
+    source.publish(surface.get());
+    GpuNamCloudNode subject(1, block, 48000, &model, nullptr, source.lease());
+    GpuNamCloudNode reference(1, block, 48000, &model, nullptr, source.lease());
+    if (!subject.prepare()) {
+        WARN("No GPU compute device available on the test surface");
+        return;
+    }
+    REQUIRE(reference.prepare());
+    source.invalidate();
+
+    std::array<float, block> input{}, older{}, failed{}, expected{}, actual{};
+    const float* in[] = {input.data()};
+    const float* earlier[] = {older.data()};
+    pulp::audio::BufferView<const float> earlier_view(earlier, 1, block);
+    float* failed_ptr[] = {failed.data()};
+    float* expected_ptr[] = {expected.data()};
+    float* actual_ptr[] = {actual.data()};
+    pulp::audio::BufferView<const float> input_view(in, 1, block);
+    pulp::audio::BufferView<float> failure_view(failed_ptr, 1, block);
+    pulp::audio::BufferView<float> expected_view(expected_ptr, 1, block);
+    pulp::audio::BufferView<float> actual_view(actual_ptr, 1, block);
+    for (unsigned i = 0; i < 10; ++i) {
+        for (unsigned j = 0; j < block; ++j)
+            input[j] = 0.3f * std::sin((i * block + j) * 0.07f);
+        subject.prime_fallback(input_view, block);
+        reference.prime_fallback(input_view, block);
+        subject.process_block(earlier_view, failure_view, block);
+        REQUIRE(subject.worker_failed());
+        older = input;
+        subject.process_cpu_fallback(input_view, actual_view, block);
+        reference.process_cpu_fallback(input_view, expected_view, block);
+        REQUIRE(actual == expected);
+    }
+}
+TEST_CASE("GPU NAM resets to fresh CPU audio after its Cloud worker fails",
+          "[nam][gpu][surface-lease][reset]") {
+    constexpr std::size_t block = GpuNamProcessor::kInternalBlock;
+    constexpr double sample_rate = 48000.0;
+    auto surface = pulp::render::GpuSurface::create_dawn();
+    pulp::render::GpuSurface::Config config;
+    config.width = config.height = 1;
+    if (!surface || !surface->initialize(config)) {
+        WARN("No GPU surface available for the Cloud processor test");
+        return;
+    }
+    GpuNamSurfaceLeaseSource source;
+    source.publish(surface.get());
+
+    pulp::state::StateStore store;
+    GpuNamProcessor proc;
+    proc.set_gpu_surface_lease(source.lease());
+    prepare_proc(proc, store, sample_rate, block, /*engine=*/1.0f);
+    if (!proc.gpu_engine_active()) {
+        REQUIRE_FALSE(gpu_device_present());
+        proc.release();
+        return;
+    }
+    const auto latency = proc.latency_samples();
+    Driver driver(proc, block, sample_rate);
+    const auto input = sine(block, 0.043f, 0.4f);
+    driver.block_io(input, 12);
+
+    // Revoke without notifying the processor, so only the worker observes
+    // revocation and the callback must substitute the primed shadow.
+    source.invalidate();
+    bool fell_back = false;
+    for (int attempt = 0; attempt < 50 && !fell_back; ++attempt) {
+        driver.block_io(input, 4);
+        fell_back = !proc.gpu_engine_active();
+    }
+    REQUIRE(fell_back);
+    REQUIRE(proc.latency_samples() == latency);
+    float energy = 0.0f;
+    for (int i = 0; i < 5; ++i) {
+        for (float sample : driver.block_io(input, 0)) energy += sample * sample;
+    }
+    REQUIRE(energy > 0.01f);
+
+    pulp::state::StateStore reference_store;
+    GpuNamProcessor reference;
+    prepare_proc(reference, reference_store, sample_rate, block, /*engine=*/0.0f);
+    REQUIRE(reference.latency_samples() == latency);
+    Driver reference_driver(reference, block, sample_rate);
+    for (int i = 0; i < 8; ++i) {
+        driver.pctx.reset_requested = i == 0;
+        REQUIRE(driver.block_io(input, 0) == reference_driver.block_io(input, 0));
+    }
+    store.set_value(kEngine, 0.0f);
+    for (int i = 0; i < 4; ++i)
+        REQUIRE(driver.block_io(input, 5) == reference_driver.block_io(input, 0));
+    store.set_value(kEngine, 1.0f);
+    for (int i = 0; i < 20; ++i)
+        REQUIRE(driver.block_io(input, 5) == reference_driver.block_io(input, 0));
+    REQUIRE_FALSE(proc.gpu_engine_active());
+    REQUIRE(proc.latency_samples() == latency);
+    reference.release();
+    proc.release();
+}
+#endif

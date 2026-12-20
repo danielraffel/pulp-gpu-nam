@@ -9,6 +9,10 @@ truth this demo measures itself against.
 
 ## What each is
 
+The upstream snapshot used for compatibility work is recorded in
+[Upstream reference](upstream-reference.md). GPU NAM's product version is
+independent of the reference plugin's release number.
+
 | | NeuralAmpModelerPlugin (reference) | GPU NAM (this demo) |
 |---|---|---|
 | UI framework | iPlug2 `IGraphics` (NanoVG) | Pulp view/canvas (Skia Graphite on Dawn) |

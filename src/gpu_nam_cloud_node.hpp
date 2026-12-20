@@ -23,6 +23,7 @@
 #include "nam_model.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <pulp/audio/buffer.hpp>
 #include <pulp/gpu_audio/gpu_audio_node.hpp>
 #include <pulp/render/gpu_surface.hpp>
@@ -92,6 +93,7 @@ public:
     // this node's own when `surface` is null.
     bool prepare_on(render::GpuSurface* surface) {
         prepared_program_ = {};
+        worker_failed_.store(false, std::memory_order_relaxed);
         if (!model_ || channels_ == 0 || channels_ > kNamChannels) return false;
         fallback_write_slot_ = 0;
         for (auto& slots : fallback_slots_)
@@ -117,8 +119,10 @@ public:
         std::vector<float> zeros(block_size_, 0.0f), scratch(block_size_, 0.0f);
         for (std::uint32_t ch = 0; ch < channels_; ++ch) {
             if (!gpu_[ch].prepare_with(*shared_gpu_, *model_, block_size_, ch)) return false;
-            for (int b = 0; b < warm_blocks; ++b)
-                gpu_[ch].forward(zeros.data(), scratch.data(), block_size_);
+            for (int b = 0; b < warm_blocks; ++b) {
+                if (!gpu_[ch].forward(zeros.data(), scratch.data(), block_size_))
+                    return false;
+            }
             // Per-channel CPU oracle for the CpuFallback miss policy: same silence
             // steady-state (prewarm also pre-allocates its scratch, so the RT-safe
             // fallback never resizes on the audio thread).
@@ -187,36 +191,33 @@ public:
         return shared_gpu_->capabilities().backend;
     }
 
-    // Worker context. Run the fused GPU NAM forward for one fixed block per
-    // channel (the mono model applied independently per channel).
+    bool worker_failed() const noexcept {
+        return worker_failed_.load(std::memory_order_acquire);
+    }
+
+    // The callback owns the continuously primed CPU history. A worker failure
+    // marks this stack unusable before the transport publishes its result; the
+    // processor then substitutes the callback's latency-aligned shadow block.
     void process_block(const audio::BufferView<const float>& input,
                        audio::BufferView<float>& output, std::uint32_t n) override {
-        const std::uint32_t ch_count =
-            output.num_channels() < channels_
-                ? static_cast<std::uint32_t>(output.num_channels())
-                : channels_;
-        for (std::uint32_t ch = 0; ch < ch_count; ++ch) {
+        bool ready = !worker_failed_.load(std::memory_order_relaxed);
+        const auto ch_count = std::min<std::size_t>(output.num_channels(), channels_);
+        for (std::size_t ch = 0; ready && ch < ch_count; ++ch) {
             const float* in = ch < input.num_channels() ? input.channel_ptr(ch) : nullptr;
             float* out = output.channel_ptr(ch);
-            if (in == nullptr) {
-                for (std::uint32_t i = 0; i < n; ++i) out[i] = 0.0f;
-                continue;
-            }
-            if (lease_.generation() != 0 && !lease_) {
-                cpu_[ch].process(in, out, n);
-                continue;
-            }
-            // On device loss / readback timeout, forward() leaves `out` holding the
-            // previous block (a stuck, repeating block if published as-is). Fall back
-            // to the prewarmed per-channel CPU oracle so the worker still emits fresh,
-            // correct audio for this block.
-            if (!gpu_[ch].forward(in, out, n))
-                cpu_[ch].process(in, out, n);
+            if (in)
+                ready = (lease_.generation() == 0 || lease_) &&
+                        gpu_[ch].forward(in, out, n);
+            else
+                std::fill_n(out, n, 0.0f);
+        }
+        if (!ready || (lease_.generation() != 0 && !lease_)) {
+            worker_failed_.store(true, std::memory_order_release);
+            output.clear();
         }
     }
 
-    // RT-safe: run the exact CPU NAM oracle for a missed block. The per-channel
-    // CPU copy was warmed in prepare(), so process_sample does not allocate.
+    // Emit the delayed shadow block without advancing model history.
     void process_cpu_fallback(const audio::BufferView<const float>& input,
                               audio::BufferView<float>& output,
                               std::uint32_t n) noexcept override {
@@ -245,6 +246,7 @@ private:
     // pointer to it and its own (block_size, instance=channel) plan slot.
     std::unique_ptr<render::GpuCompute> shared_gpu_;
     std::array<nam::GpuNam, kNamChannels> gpu_{};
+    std::atomic<bool> worker_failed_{false};
     std::array<nam::NamModel, kNamChannels> cpu_{};  // CpuFallback oracle (per channel)
     nam::GpuNamPreparedProgram prepared_program_{};
     static constexpr std::uint32_t kFallbackRingBlocks = 2;

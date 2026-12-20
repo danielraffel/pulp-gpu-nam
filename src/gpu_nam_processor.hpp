@@ -320,7 +320,8 @@ public:
     /// True when the live audio path is actually the GPU engine (Engine=GPU is
     /// requested AND a GPU device is available AND the transport is published).
     bool gpu_engine_active() const {
-        return gpu_engine_active_.load(std::memory_order_acquire);
+        std::lock_guard<std::mutex> lock(stack_mutex_);
+        return gpu_engine_active_locked();
     }
 
     /// Stamped experiments apply backend requests only at stopped preparation.
@@ -359,7 +360,7 @@ public:
     /// active, else "". UI/main-thread only (takes the worker mutex).
     std::string gpu_backend() const {
         std::lock_guard<std::mutex> lock(stack_mutex_);
-        if (!gpu_engine_active() || !current_stack_ || !current_stack_->node)
+        if (!gpu_engine_active_locked() || !current_stack_ || !current_stack_->node)
             return std::string();
         return current_stack_->backend;
     }
@@ -374,7 +375,6 @@ public:
         }
         if (!available) {
             gpu_active_.store(nullptr, std::memory_order_seq_cst);
-            gpu_engine_active_.store(false, std::memory_order_release);
         }
         surface_lease_generation_.fetch_add(1, std::memory_order_release);
     }
@@ -403,7 +403,7 @@ public:
     /// These are not selected GPU output or proof of a CPU fallback delivery.
     std::pair<std::uint64_t, std::uint64_t> gpu_block_stats() const {
         std::lock_guard<std::mutex> lock(stack_mutex_);
-        if (!gpu_engine_active() || !current_stack_ || !current_stack_->transport)
+        if (!gpu_engine_active_locked() || !current_stack_ || !current_stack_->transport)
             return {0, 0};
         const auto s = current_stack_->transport->stats();
         return {s.produced_blocks, s.miss_blocks};
@@ -414,7 +414,7 @@ public:
     /// Counts callback selections, never worker-produced results.
     gpu_audio::GpuAudioTransport::DeliverySnapshot gpu_delivery_snapshot() const {
         std::lock_guard<std::mutex> lock(stack_mutex_);
-        if (!gpu_engine_active() || !current_stack_ || !current_stack_->transport)
+        if (!gpu_engine_active_locked() || !current_stack_ || !current_stack_->transport)
             return {};
         return current_stack_->transport->delivery_snapshot();
     }
@@ -426,7 +426,7 @@ public:
     /// not equivalent to staged per-block cost. Kept for diagnostic callers.
     std::pair<double, double> gpu_block_us() const {
         std::lock_guard<std::mutex> lock(stack_mutex_);
-        if (!gpu_engine_active() || !current_stack_ || !current_stack_->transport)
+        if (!gpu_engine_active_locked() || !current_stack_ || !current_stack_->transport)
             return {0.0, 0.0};
         const auto s = current_stack_->transport->stats();
         return {s.last_block_us, s.avg_block_us};
@@ -439,7 +439,7 @@ public:
     GpuStatus gpu_status() const override {
         std::lock_guard<std::mutex> lock(stack_mutex_);
         GpuStatus g;
-        g.active = gpu_engine_active();
+        g.active = gpu_engine_active_locked();
         if (!g.active || !current_stack_) return g;
         if (current_stack_->node) g.backend = current_stack_->backend;
         g.capability_report_available = current_stack_->capability_report_available;
@@ -524,7 +524,6 @@ public:
     void prepare(const format::PrepareContext& ctx) override {
         stop_worker();
         gpu_active_.store(nullptr, std::memory_order_release);
-        gpu_engine_active_.store(false, std::memory_order_release);
         cpu_active_.store(nullptr, std::memory_order_release);
         {
             std::lock_guard<std::mutex> lock(stack_mutex_);
@@ -731,8 +730,7 @@ public:
         if (requested_engine_.load(std::memory_order_relaxed) == 1) {
             std::lock_guard<std::mutex> lock(stack_mutex_);
             if (current_stack_) {
-                gpu_active_.store(current_stack_->transport.get(), std::memory_order_seq_cst);
-                gpu_engine_active_.store(true, std::memory_order_release);
+                gpu_active_.store(current_stack_.get(), std::memory_order_seq_cst);
             }
         }
 
@@ -742,7 +740,6 @@ public:
     void release() override {
         stop_worker();
         gpu_active_.store(nullptr, std::memory_order_release);
-        gpu_engine_active_.store(false, std::memory_order_release);
         cpu_active_.store(nullptr, std::memory_order_release);
         ir_active_.store(nullptr, std::memory_order_release);
         ir_prev_.store(nullptr, std::memory_order_release);
@@ -852,8 +849,8 @@ public:
             }
         }
 
-        gpu_audio::GpuAudioTransport* tp = gpu_active_.load(std::memory_order_seq_cst);
-        if (tp) fill_wet_gpu(tp);
+        GpuStack* stack = gpu_active_.load(std::memory_order_seq_cst);
+        if (stack) fill_wet_gpu(*stack);
         else    fill_wet_cpu();
 
         // When resampling, convert the internal-rate model output (out_buf_) back to
@@ -891,7 +888,7 @@ public:
                 const float dry_i = delay > 0 ? dry_ring_[ch][dry_pos_[ch]] : (in ? in[i] : 0.0f);
                 if (delay > 0) {
                     dry_ring_[ch][dry_pos_[ch]] = in ? in[i] : 0.0f;
-                    dry_pos_[ch] = (dry_pos_[ch] + 1) % delay;
+                    if (++dry_pos_[ch] == delay) dry_pos_[ch] = 0;
                 }
                 out[i] = (1.0f - mix) * dry_i + mix * out_gain * wet_i;
             }
@@ -962,7 +959,21 @@ private:
         bool capability_ready = false;
         bool fallback_available = false;
         std::uint32_t prepared_lead_blocks = 0;
+
+        bool worker_failed() const noexcept {
+#if defined(GPU_NAM_EXPERIMENTAL_STAMPED_WAVENET) || defined(GPU_NAM_EXPERIMENTAL_SHARED_WAVENET_SESSION)
+            return false;
+#else
+            return static_cast<const GpuNamCloudNode&>(*node).worker_failed();
+#endif
+        }
     };
+
+    bool gpu_engine_active_locked() const {
+        return current_stack_ &&
+               gpu_active_.load(std::memory_order_acquire) == current_stack_.get() &&
+               !current_stack_->worker_failed();
+    }
 
     // Map the raw Engine parameter (0=CPU, 1=GPU, 2=Auto) to the effective engine
     // (0=CPU, 1=GPU). Auto returns the choice benchmarked at prepare().
@@ -1160,7 +1171,7 @@ private:
             const float in = wet_[i];
             wet_[i] = ring[pos];
             ring[pos] = in;
-            pos = (pos + 1) % d;
+            if (++pos == d) pos = 0;
         }
     }
 
@@ -1196,7 +1207,14 @@ private:
             if (cur) cur->conv[ch].reset();
             if (prev && prev != cur) prev->conv[ch].reset();
         }
-        if (gpu_active_.load(std::memory_order_seq_cst) != nullptr) return;
+        auto* stack = gpu_active_.load(std::memory_order_seq_cst);
+        if (stack) {
+            if (!stack->worker_failed()) return;
+            // The failed stack's history belongs to the old stream. A reset
+            // starts on the prewarmed inline CPU engine.
+            if (!gpu_active_.compare_exchange_strong(stack, nullptr) && stack)
+                return;
+        }
         for (std::size_t ch = 0; ch < kChannels; ++ch) {
             in_len_[ch] = 0;
             std::fill(out_buf_[ch].begin(), out_buf_[ch].end(), 0.0f);
@@ -1315,13 +1333,21 @@ private:
     // block through the GPU transport (RT-safe by contract — the GPU forward runs
     // on the transport's non-RT worker; a worker miss runs the node's CpuFallback).
     // Both channels advance in lockstep, so in_len_[0] gates the drain.
-    void fill_wet_gpu(gpu_audio::GpuAudioTransport* tp) {
+    void fill_wet_gpu(GpuStack& stack) {
         while (in_len_[0] >= kInternalBlock && in_len_[1] >= kInternalBlock) {
             const float* in_ptrs[kChannels] = {in_buf_[0].data(), in_buf_[1].data()};
             float* out_ptrs[kChannels] = {gpu_wet_[0].data(), gpu_wet_[1].data()};
             audio::BufferView<const float> iv(in_ptrs, kChannels, kInternalBlock);
             audio::BufferView<float> ov(out_ptrs, kChannels, kInternalBlock);
-            tp->process(iv, ov, static_cast<std::uint32_t>(kInternalBlock));
+            constexpr auto frames = static_cast<std::uint32_t>(kInternalBlock);
+            if (stack.worker_failed()) {
+                stack.node->prime_fallback(iv, frames);
+                stack.node->process_cpu_fallback(iv, ov, frames);
+            } else {
+                stack.transport->process(iv, ov, frames);
+                if (stack.worker_failed())
+                    stack.node->process_cpu_fallback(iv, ov, frames);
+            }
             for (std::size_t ch = 0; ch < kChannels; ++ch) {
                 std::memmove(in_buf_[ch].data(), in_buf_[ch].data() + kInternalBlock,
                              (in_len_[ch] - kInternalBlock) * sizeof(float));
@@ -1396,7 +1422,6 @@ private:
     // engine, whose fixed extra-latency ring keeps the reported latency unchanged.
     void rebuild_gpu_stack(const nam::NamRuntime& model) {
         gpu_active_.store(nullptr, std::memory_order_seq_cst);   // unpublish before retiring
-        gpu_engine_active_.store(false, std::memory_order_release);
         {
             std::lock_guard<std::mutex> lock(stack_mutex_);
             retire_engine(std::shared_ptr<void>(std::move(current_stack_)));
@@ -1411,7 +1436,7 @@ private:
             runtime::log_info("GPU NAM: GPU stack rebuild failed; routing the CPU engine.");
             return;
         }
-        gpu_audio::GpuAudioTransport* tp = fresh->transport.get();
+        GpuStack* published_stack = fresh.get();
         {
             std::lock_guard<std::mutex> lock(stack_mutex_);
             current_stack_ = std::move(fresh);
@@ -1420,8 +1445,7 @@ private:
                                ? prepared_engine_.load(std::memory_order_acquire)
                                : requested_engine_.load(std::memory_order_relaxed);
         if (target == 1) {
-            gpu_active_.store(tp, std::memory_order_seq_cst);   // reader loads this, then it retires
-            gpu_engine_active_.store(true, std::memory_order_release);
+            gpu_active_.store(published_stack, std::memory_order_seq_cst);
         }
     }
 
@@ -1701,18 +1725,15 @@ private:
             if (!nam::kGpuNamPreparationBoundEngine && device_available_) {
                 const int want = requested_engine_.load(std::memory_order_relaxed);
                 if (want == 1 && gpu_active_.load(std::memory_order_relaxed) == nullptr) {
-                    gpu_audio::GpuAudioTransport* tp = nullptr;
+                    GpuStack* stack = nullptr;
                     {
                         std::lock_guard<std::mutex> lock(stack_mutex_);
-                        if (current_stack_) tp = current_stack_->transport.get();
+                        stack = current_stack_.get();
                     }
-                    if (tp) {
-                        gpu_active_.store(tp, std::memory_order_seq_cst);
-                        gpu_engine_active_.store(true, std::memory_order_release);
-                    }
+                    if (stack && !stack->worker_failed())
+                        gpu_active_.store(stack, std::memory_order_seq_cst);
                 } else if (want == 0 && gpu_active_.load(std::memory_order_relaxed) != nullptr) {
                     gpu_active_.store(nullptr, std::memory_order_release);
-                    gpu_engine_active_.store(false, std::memory_order_release);
                 }
             }
             std::this_thread::sleep_for(5ms);
@@ -1815,9 +1836,8 @@ private:
 
     // Optional GPU engine (default OFF), switchable live.
     std::unique_ptr<GpuStack> current_stack_;
-    std::atomic<gpu_audio::GpuAudioTransport*> gpu_active_{nullptr};
+    std::atomic<GpuStack*> gpu_active_{nullptr};
     mutable std::mutex stack_mutex_;
-    std::atomic<bool> gpu_engine_active_{false};
     bool device_available_ = false;
     // Latched at prepare: run the CPU engine directly on host-sized blocks with no
     // re-block FIFO, when no GPU device exists (permanently CPU), rates match, and

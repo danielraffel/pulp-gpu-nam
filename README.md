@@ -35,22 +35,12 @@ WaveNet (A1 and A2), ConvNet, LSTM and Linear `.nam` captures, plus RTNeural/Ker
 `.json` GRU and LSTM models. Conditioned (parametric) captures are rejected with a
 message rather than played wrong. Details: [docs/nam-support.md](docs/nam-support.md).
 
-## Key numbers
+## Performance
 
-Measured on an M5 Max, one instance, 48 kHz:
-
-- **CPU cost.** A standard WaveNet capture takes 22 us per 64-sample block,
-  about 1.6% of one core. That is 8.9x faster than GPU NAM 1.2.4; an LSTM
-  capture is 4.9x faster.
-- **Sound.** The output matches the reference NAM engine with fast tanh on, the
-  setting NAM players ship with, to float rounding (-85 dB or lower, typically
-  below -100 dB). At that output it is 1.1-1.9x faster than the reference.
-- **GPU.** On a very large WaveNet (48 channels, 32 layers, 4096-sample blocks)
-  the GPU engine takes 6-7 ms per block, against 43-47 ms for the CPU engine
-  with exact tanh. On standard-size captures the CPU engine is faster, so it is
-  the default.
-
-Details and method: [docs/performance.md](docs/performance.md).
+The performance notes distinguish engine benchmarks from in-host VST3
+measurements and identify the builds, captures, and settings used in each run.
+See [the performance notes](docs/performance.md) and the
+[VST3 comparison instructions](tools/vst3-comparison/README.md).
 
 ## How it works
 
@@ -69,7 +59,7 @@ the CPU-to-GPU round trip is paid once per block. More: [docs/how-it-works.md](d
 
 ```bash
 git clone https://github.com/danielraffel/pulp-gpu-nam.git && cd pulp-gpu-nam
-git submodule update --init --recursive
+git submodule update --init pulp
 ./scripts/fetch-sdks.sh            # VST3 + AU SDKs (CLAP and standalone need none)
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target GpuNam_Standalone GpuNam_CLAP GpuNam_VST3 GpuNam_AU -j8

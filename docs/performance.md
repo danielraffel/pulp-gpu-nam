@@ -2,9 +2,9 @@
 
 ## Summary
 
-On an M5 Max, the CPU engine in this release, compared with GPU NAM 1.2.4:
+The 1.3.1 DSP benchmark measured the CPU engine on an M5 Max against GPU NAM 1.2.4.
 
-| Capture | Time per 64-sample block, 1.2.4 | This release | Speedup |
+| Capture | Time per 64-sample block, 1.2.4 | 1.3.1 DSP benchmark | Speedup |
 |---|---|---|---|
 | Standard WaveNet (real capture) | 194.7 us | 21.9 us | 8.9x |
 | Lite WaveNet | 144.4 us | 20.2 us | 7.2x |
@@ -12,13 +12,13 @@ On an M5 Max, the CPU engine in this release, compared with GPU NAM 1.2.4:
 | Nano WaveNet | 52.6 us | 3.0 us | 17.3x |
 | 3x24 LSTM (real capture) | 139.8 us | 28.4 us | 4.9x |
 
-A standard capture now uses about 1.6% of one core at 48 kHz.
+A standard capture used about 1.6% of one core at 48 kHz in this engine benchmark.
 
-The output matches the reference NAM engine
+The benchmark output matches the reference NAM engine
 ([NeuralAmpModelerCore](https://github.com/sdatkinson/NeuralAmpModelerCore)) with
 fast tanh enabled to float rounding. Fast tanh is the setting NAM players ship
-with. At the same output, this engine is 1.7-1.9x faster on the standard capture
-and 1.1-1.2x faster on the LSTM.
+with. At the same output, the 1.3.1 DSP benchmark measured 1.7–1.9× higher throughput
+on the standard capture and 1.1–1.2× higher throughput on the LSTM.
 
 ## Callback parity fixture
 
@@ -52,9 +52,9 @@ so this repository does not treat them as a replacement for its existing CPU
 baseline. A future baseline can use A-B-B-A ordering and report the model,
 cabinet, sample rate, callback size, median and p95 together.
 
-Full results for this release, at blocks 32-512 (median us per block):
+Full 1.3.1 DSP results at 32–512 samples per block (median µs per block)
 
-| Capture | Block | 1.2.4 | This release (default) | Exact mode | Reference, fast tanh | Reference, exact tanh |
+| Capture | Block | 1.2.4 | 1.3.1 DSP benchmark (default) | Exact mode | Reference, fast tanh | Reference, exact tanh |
 |---|---|---|---|---|---|---|
 | Standard WaveNet | 32 | 102.9 | 12.0 | 38.2 | 22.5 | 49.0 |
 | Standard WaveNet | 128 | 398.2 | 44.7 | 148.1 | 71.8 | 179.6 |
@@ -95,7 +95,7 @@ were then compared sample by sample with alignment.
 The GPU engine evaluates exact tanh. It matches the CPU engine's `Exact` mode
 to -112 dB or better on the bundled and test captures.
 
-## Unreleased: lite WaveNet and LSTM speedups
+## Historical Lite WaveNet and LSTM optimizations
 
 Two changes since 1.3.0 make the CPU engine faster without changing its output.
 Every sample is byte-identical to 1.3.0's, in the default and exact tanh modes and at block sizes

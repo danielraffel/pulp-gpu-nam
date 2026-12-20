@@ -2,7 +2,7 @@
 # Create a pulp-gpu-nam worktree with its Pulp submodule ready, without
 # downloading Pulp again.
 #
-# A plain `git submodule update --init --recursive` in a fresh worktree or
+# A plain `git submodule update --init pulp` in a fresh worktree or
 # clone fetches the whole Pulp repository from GitHub, which is slow and fails
 # on any network blip. This script keeps GitHub as the submodule's origin but
 # borrows every object that already exists on this machine (--reference), so
@@ -78,10 +78,10 @@ done < <(git -C "$dest" config -f .gitmodules --get-regexp '^submodule\..*\.url$
 
 if [[ -n "$reference" ]]; then
   echo "borrowing Pulp objects from $reference"
-  git -C "$dest" "${url_overrides[@]}" submodule update --init --recursive \
-    --reference "$reference" --dissociate
+  git -C "$dest" "${url_overrides[@]}" submodule update --init \
+    --reference "$reference" --dissociate -- pulp
 else
   echo "warning: no local Pulp repository found to borrow from; fetching Pulp from its origin" >&2
-  git -C "$dest" "${url_overrides[@]}" submodule update --init --recursive
+  git -C "$dest" "${url_overrides[@]}" submodule update --init -- pulp
 fi
 echo "ready: $dest"

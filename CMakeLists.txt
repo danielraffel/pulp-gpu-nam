@@ -3,7 +3,7 @@
 # Pulp is vendored as a git submodule at ./pulp, pinned to a known commit. After
 # cloning this repo, fetch it with:
 #
-#   git submodule update --init --recursive
+#   git submodule update --init pulp
 #
 # The submodule provides the Pulp static libraries, its CMake helpers
 # (pulp_add_plugin, PulpBundleRelocatable), and the generalized GPU WaveNet
@@ -95,9 +95,9 @@ option(GPU_NAM_USE_INSTALLED_PULP
 # into a configure error rather than a warning.
 option(PULP_STRICT_PLUGIN_IDENTITY
     "Fail configure when a literal VST3 factory version mismatches VERSION" ON)
-set(GPU_NAM_EXPECTED_PULP_VERSION "1.209.0" CACHE STRING "Exact installed Pulp package version")
-set(GPU_NAM_EXPECTED_VELLUM_VERSION "0.2.2" CACHE STRING "Exact installed Vellum package version")
-set(GPU_NAM_EXPECTED_VELLUM_GPU_RUNTIME_VERSION "0.2.2" CACHE STRING "Exact installed VellumGpuRuntime package version")
+set(GPU_NAM_EXPECTED_PULP_VERSION "1.300.1" CACHE STRING "Exact installed Pulp package version")
+set(GPU_NAM_EXPECTED_VELLUM_VERSION "0.2.6" CACHE STRING "Exact installed Vellum package version")
+set(GPU_NAM_EXPECTED_VELLUM_GPU_RUNTIME_VERSION "0.2.6" CACHE STRING "Exact installed VellumGpuRuntime package version")
 
 set(GPU_NAM_EXPECTED_PULP_SOURCE_SHA "" CACHE STRING
     "Optional exact installed Pulp SDK source commit for validation")
@@ -162,7 +162,7 @@ else()
     if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/pulp/CMakeLists.txt")
         message(FATAL_ERROR
             "The Pulp submodule is missing. From the repo root run:\n"
-            "  git submodule update --init --recursive\n"
+            "  git submodule update --init pulp\n"
             "Or configure with -DGPU_NAM_USE_INSTALLED_PULP=ON to build against an "
             "installed Pulp SDK (set CMAKE_PREFIX_PATH to its install prefix).")
     endif()
