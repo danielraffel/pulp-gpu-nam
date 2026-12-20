@@ -1,13 +1,14 @@
 # macOS plugin performance comparison
 
 This protocol compares GPU NAM with NeuralAmpModelerPlugin using the same host,
-model, input, and machine. It is a plan for a repeatable measurement. The shared
-VST3 benchmark host described below does not yet exist, and this document does not
-report performance results.
+model, input, and machine. Start with the [VST3 comparison launcher](../tools/vst3-comparison/README.md)
+and a Pulp CLI with benchmark worker support. The sections below describe the
+measurement protocol and the evidence to keep with each versioned report.
 
 ## Prepare the comparison
 
-Build release-mode macOS VST3 bundles for both products. Record the source commit,
+Use the macOS release VST3 bundles for published comparisons. For experiments,
+build release-mode bundles. Record the source commit,
 version, compiler and build configuration for each. Hash the binary inside each
 bundle and the model and input files with `shasum -a 256`. Record the Mac model,
 chip, memory, macOS version, power source, and host executable hash. Use one
