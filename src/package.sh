@@ -1,7 +1,7 @@
 #!/bin/bash
 # GPU NAM release: invoke the generic Pulp combined-installer recipe
 # (tools/scripts/build_combined_installer.sh) — ONE signed + notarized installer
-# whose Customize pane offers the standalone app and the AU/VST3/CLAP plugins.
+# whose Customize pane offers the standalone app and the AU/VST3/CLAP/AAX plugins.
 # This file is just the GPU-NAM-specific inputs; the packaging logic lives in the
 # shared tool so every plugin uses the same one.
 set -euo pipefail
@@ -20,6 +20,8 @@ OUT="${OUT:-/tmp/gpu-nam-release}"
 # other value, including an empty string, is refused before anything is staged
 # so a typo cannot quietly produce an un-notarized installer.
 NOTARIZE="${NOTARIZE-1}"
+# Optional pre-signed AAX bundle. PACE signs this before packaging.
+GPU_NAM_AAX_SIGNED="${GPU_NAM_AAX_SIGNED-}"
 case "$NOTARIZE" in
   0|1) ;;
   *) echo "error: NOTARIZE must be 0 or 1 (got '$NOTARIZE')" >&2; exit 2;;
@@ -56,6 +58,12 @@ for bundle in AU/GpuNam.component VST3/GpuNam.vst3 CLAP/GpuNam.clap src/GpuNam.a
   mkdir -p "$STAGE/bundles/$(dirname "$bundle")"
   /usr/bin/ditto --noextattr --noacl --noqtn "$BUILD/$bundle" "$STAGE/bundles/$bundle"
 done
+if [ -n "$GPU_NAM_AAX_SIGNED" ]; then
+  [ -d "$GPU_NAM_AAX_SIGNED" ] || { echo "error: GPU_NAM_AAX_SIGNED is not a bundle: $GPU_NAM_AAX_SIGNED" >&2; exit 1; }
+  codesign --verify --deep --strict "$GPU_NAM_AAX_SIGNED" || { echo "error: GPU_NAM_AAX_SIGNED is not Apple-valid" >&2; exit 1; }
+  mkdir -p "$STAGE/bundles/AAX"
+  /usr/bin/ditto --noextattr --noacl --noqtn "$GPU_NAM_AAX_SIGNED" "$STAGE/bundles/AAX/GpuNam.aaxplugin"
+fi
 /usr/bin/xattr -cr "$STAGE"
 tagged=$(/usr/bin/xattr -r "$STAGE" 2>/dev/null | grep -c 'com.apple.provenance' || true)
 if [ "$tagged" != 0 ]; then
@@ -72,6 +80,11 @@ args=(--name GpuNam --version "$VER"
       --content "Sample models & cabinet" \
                 "NAM example captures (two WaveNet sizes + an LSTM) and a cabinet IR, installed to /Library/Application Support/GPU NAM. Optional — the plugin's file choosers open here first." \
                 "/Library/Application Support/GPU NAM" "$CONTENT")
+
+
+if [ -n "$GPU_NAM_AAX_SIGNED" ]; then
+  args+=(--plugin aax "$STAGE/bundles/AAX/GpuNam.aaxplugin")
+fi
 
 if [ "$NOTARIZE" = 0 ]; then args+=(--no-notarize); fi
 
