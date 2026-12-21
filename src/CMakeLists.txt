@@ -304,7 +304,7 @@ if(TARGET pulp::render AND TARGET pulp::gpu-audio)
     endif()
 
     pulp_add_plugin(GpuNam
-        FORMATS           VST3 AU CLAP Standalone
+        FORMATS           VST3 AU CLAP AAX Standalone
         SOURCES           ${_gpu_nam_plugin_sources}
         PLUGIN_NAME       "GpuNam"
         BUNDLE_ID         "com.pulp.gpunam"
@@ -313,6 +313,8 @@ if(TARGET pulp::render AND TARGET pulp::gpu-audio)
         CATEGORY          Effect
         PLUGIN_CODE       "GNam"
         MANUFACTURER_CODE "Pulp"
+        AAX_PRODUCT_CODE  "PGAN"
+        AAX_NATIVE_CODE   "PGN1"
     )
 
     # The AU needs a custom AudioComponent display name ("Pulp: GPU NAM"), so it
