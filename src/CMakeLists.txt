@@ -420,7 +420,7 @@ if(TARGET pulp::render AND TARGET pulp::gpu-audio)
 
     # Bundle the default model into each format's Resources so the plugin finds it
     # at runtime next to the binary (the build-define is the source-tree fallback).
-    foreach(_gn_target GpuNam_CLAP GpuNam_VST3 GpuNam_AU GpuNam_Standalone)
+    foreach(_gn_target GpuNam_CLAP GpuNam_VST3 GpuNam_AU GpuNam_AAX GpuNam_Standalone)
         if(TARGET ${_gn_target})
             if(APPLE)
                 add_custom_command(TARGET ${_gn_target} POST_BUILD
