@@ -1,6 +1,17 @@
 # Changelog
 
-## 1.3.5 — Unreleased
+## 1.3.7 — Unreleased
+
+- Open the GPU NAM editor in Pro Tools with the same controls and layout as the AU and VST3 editors.
+- Add mono-to-mono AAX inserts and preserve the existing stereo insert identity for saved sessions.
+- Include the default model and editor assets in the AAX bundle.
+
+## 1.3.6 — 2026-12-21
+
+- Added PACE-signed AAX to the macOS installer alongside Standalone, AU, VST3, and CLAP. The AAX build did not require product iLok authorization.
+- Built with Pulp 1.302.0 and Vellum 0.2.8.
+
+## 1.3.5 — 2026-12-21
 
 - Reduced model preparation and replacement work by removing an unused transfer-curve calculation.
 - Reduced CPU work in the dry and wet delay rings while preserving reported latency and audio output.
