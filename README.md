@@ -7,7 +7,7 @@ the capture on the CPU by default and can run WaveNet captures on the GPU. It is
 built on [Pulp](https://github.com/Generous-Corp/pulp), and every release is
 signed and notarized.
 
-![GPU NAM editor: amp transfer curve, output spectrum, Input / Output / Mix, Engine (CPU/GPU) and Bypass](src/docs/editor.png)
+<img width="650" height="590" alt="image" src="https://github.com/user-attachments/assets/aa5615f8-6758-4e36-a1d7-ac4b11adfba1" />
 
 ## Who it's for
 
