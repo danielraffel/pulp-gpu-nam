@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.5 — Unreleased
 
 - Reduced model preparation and replacement work by removing an unused transfer-curve calculation.
 - Reduced CPU work in the dry and wet delay rings while preserving reported latency and audio output.
