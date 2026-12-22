@@ -1,10 +1,11 @@
 # Changelog
 
-## 1.3.7 — Unreleased
+## 1.3.7 — 2026-12-22
 
 - Open the GPU NAM editor in Pro Tools with the same controls and layout as the AU and VST3 editors.
 - Add mono-to-mono AAX inserts and preserve the existing stereo insert identity for saved sessions.
 - Include the default model and editor assets in the AAX bundle.
+- Built against Pulp 1.303.0 at the merged AAX scaffold update.
 
 ## 1.3.6 — 2026-12-21
 
