@@ -249,7 +249,7 @@ if(TARGET pulp::render AND TARGET pulp::gpu-audio)
     # Standalone plists), the custom AU plist (below), and the processor
     # descriptor (GPU_NAM_VERSION_STRING compile define) so the three can't drift
     # — the AU plist silently froze at 1.0.0 before this was centralized.
-    set(GPU_NAM_VERSION "1.3.6")
+    set(GPU_NAM_VERSION "1.3.7")
     add_compile_definitions(GPU_NAM_VERSION_STRING="${GPU_NAM_VERSION}")
 
     set(_gpu_nam_experimental_sources)
@@ -420,7 +420,7 @@ if(TARGET pulp::render AND TARGET pulp::gpu-audio)
 
     # Bundle the default model into each format's Resources so the plugin finds it
     # at runtime next to the binary (the build-define is the source-tree fallback).
-    foreach(_gn_target GpuNam_CLAP GpuNam_VST3 GpuNam_AU GpuNam_Standalone)
+    foreach(_gn_target GpuNam_CLAP GpuNam_VST3 GpuNam_AU GpuNam_AAX GpuNam_Standalone)
         if(TARGET ${_gn_target})
             if(APPLE)
                 add_custom_command(TARGET ${_gn_target} POST_BUILD

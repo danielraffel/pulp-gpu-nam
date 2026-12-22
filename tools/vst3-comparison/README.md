@@ -35,3 +35,17 @@ If a control fails, the coordinator withholds its verdict. Inspect the report
 for output, latency, and control differences. Callback measurements for
 non-equivalent renders describe the tested workload and cannot establish a
 performance ranking.
+
+## Compare a macOS release
+
+Run a fresh comparison for every GPU NAM macOS release, using the VST3 from
+the final signed installer and the VST3 from the latest upstream NAM macOS
+installer. Extract both bundles or verify the installed executables against
+the installer payloads. Record the installer and executable SHA-256 hashes
+with the results. Name each report for both versions, for example
+`GPU NAM 1.3.6 vs NeuralAmpModeler 0.8.2`.
+
+Run the worker on a quiet host and keep its controls enabled. Publish or link
+the versioned report with the release notes. If the run fails a gate or the
+renders are not equivalent, record the failed check and withhold a speed
+ranking. Leave earlier results labeled with the versions they measured.

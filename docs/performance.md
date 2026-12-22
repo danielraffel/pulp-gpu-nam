@@ -1,5 +1,20 @@
 # CPU engine performance and output parity
 
+## GPU NAM 1.3.7 vs NeuralAmpModeler 0.8.2 on macOS
+
+The release VST3s were checked against the executable payloads in their
+published installers. The 48 kHz comparison of the standard WaveNet capture
+at 64, 128, and 512 frames stopped at host admission. Host load exceeded the
+gate, and the worker could not read idle time, power, or thermal state.
+No comparative timing result is available for these builds.
+
+| VST3 release | Executable SHA-256 |
+| --- | --- |
+| GPU NAM 1.3.7 | `1cb64af59fe56e5681422af9a783ced1faf15faf1229616436ada80c911cf000` |
+| NeuralAmpModeler 0.8.2 | `a7a4afa1398ebb2e00bf11a05f16ec79db8992579fa20b8086f2ed57d07fcbf6` |
+
+The 1.3.7 worker rerun was not available in this checkout because the installed Pulp CLI does not contain the native benchmark worker. No comparative timing result is published for 1.3.7. Use the [VST3 comparison launcher](../tools/vst3-comparison/README.md) with a worker-enabled Pulp build to rerun this pair on a qualifying host.
+
 ## Summary
 
 The 1.3.1 DSP benchmark measured the CPU engine on an M5 Max against GPU NAM 1.2.4.
