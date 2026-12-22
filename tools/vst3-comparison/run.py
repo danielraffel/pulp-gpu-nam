@@ -99,6 +99,8 @@ def main():
             parser.error("--blocks must contain positive integers up to 800 for the stereo worker")
         if not 30 <= args.pairs <= 10_000:
             parser.error("--pairs must be between 30 and 10000")
+        if args.wait_for_host < 0 or (args.wait_for_host and args.gate_profile):
+            parser.error("--wait-for-host requires a nonnegative timeout and the default gate")
         output = args.out.resolve()
         output.mkdir(parents=True, exist_ok=False)
         package_sha256 = None
@@ -122,8 +124,6 @@ def main():
             parser.error("--upstream-v082-state requires the NeuralAmpModelerPlugin 0.8.2 VST3")
 
         environment = dict(os.environ, GPU_NAM_MODEL=str(model))
-        if args.wait_for_host < 0 or (args.wait_for_host and args.gate_profile):
-            parser.error("--wait-for-host requires a nonnegative timeout and the default gate")
         if args.gate_profile is None:
             bench_env = wait_for_host(args.pulp, environment, output, args.wait_for_host)
         else:
