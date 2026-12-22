@@ -10,6 +10,7 @@ import plistlib
 import struct
 import subprocess
 import sys
+import time
 
 
 def sha256(path):
@@ -46,9 +47,37 @@ def upstream_v082_state(model):
     return header + struct.pack("<13di", 0, -80, 5, 5, 5, 0, 1, 1, 1, 0, 12, 1, 0, 0)
 
 
+def wait_for_host(pulp, environment, output, wait_seconds):
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        probe = subprocess.run([pulp, "bench", "env", "--json"], env=environment,
+                               capture_output=True, text=True, timeout=30, check=False)
+        if not probe.stdout:
+            raise ValueError(probe.stderr.strip() or "benchmark environment probe returned no data")
+        bench_env = json.loads(probe.stdout)
+        with (output / "admission.jsonl").open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(bench_env) + "\n")
+        if not bench_env.get("worker_available"):
+            raise ValueError("this Pulp CLI has no native benchmark worker")
+        gate = bench_env.get("gate", {})
+        missing = [key for key in ("load", "idle_seconds", "ac", "low_power", "thermal_nominal")
+                   if gate.get(key) is None]
+        if missing:
+            raise ValueError("benchmark worker lacks host probes: " + ", ".join(missing))
+        if bench_env.get("gate_passed"):
+            return bench_env
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ValueError("host admission failed: " + ", ".join(bench_env["gate_failures"]))
+        time.sleep(min(60, remaining))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--candidate", required=True, type=Path)
+    candidate_input = parser.add_mutually_exclusive_group(required=True)
+    candidate_input.add_argument("--candidate", type=Path)
+    candidate_input.add_argument("--candidate-pkg", type=Path,
+                                 help="extract the VST3 from the final signed macOS installer")
     parser.add_argument("--reference", required=True, type=Path)
     parser.add_argument("--model", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
@@ -56,6 +85,8 @@ def main():
     parser.add_argument("--blocks", default="64,128,512")
     parser.add_argument("--pairs", default=30, type=int)
     parser.add_argument("--gate-profile", type=Path)
+    parser.add_argument("--wait-for-host", type=int, default=0, metavar="SECONDS",
+                        help="wait for the default host gate and save each admission attempt")
     parser.add_argument("--candidate-state", type=Path)
     reference_state = parser.add_mutually_exclusive_group()
     reference_state.add_argument("--reference-state", type=Path)
@@ -68,7 +99,22 @@ def main():
             parser.error("--blocks must contain positive integers up to 800 for the stereo worker")
         if not 30 <= args.pairs <= 10_000:
             parser.error("--pairs must be between 30 and 10000")
-        candidate = args.candidate.resolve(strict=True)
+        output = args.out.resolve()
+        output.mkdir(parents=True, exist_ok=False)
+        package_sha256 = None
+        if args.candidate_pkg is not None:
+            package = args.candidate_pkg.resolve(strict=True)
+            subprocess.run(["/usr/sbin/pkgutil", "--check-signature", str(package)], check=True)
+            expanded = output / "installer"
+            subprocess.run(["/usr/sbin/pkgutil", "--expand-full", str(package), str(expanded)],
+                           check=True)
+            candidates = list(expanded.glob("*/Payload/**/GpuNam.vst3"))
+            if len(candidates) != 1:
+                parser.error("expected exactly one GPU NAM VST3 in the installer")
+            candidate = candidates[0]
+            package_sha256 = sha256(package)
+        else:
+            candidate = args.candidate.resolve(strict=True)
         reference = args.reference.resolve(strict=True)
         model = args.model.resolve(strict=True)
         identities = {"candidate": bundle_identity(candidate), "reference": bundle_identity(reference)}
@@ -76,14 +122,17 @@ def main():
             parser.error("--upstream-v082-state requires the NeuralAmpModelerPlugin 0.8.2 VST3")
 
         environment = dict(os.environ, GPU_NAM_MODEL=str(model))
-        probe = subprocess.run([args.pulp, "bench", "env", "--json"], env=environment,
-                               capture_output=True, text=True, check=False)
-        bench_env = json.loads(probe.stdout)
-        if not bench_env.get("worker_available"):
-            parser.error("this Pulp CLI has no native benchmark worker")
+        if args.wait_for_host < 0 or (args.wait_for_host and args.gate_profile):
+            parser.error("--wait-for-host requires a nonnegative timeout and the default gate")
+        if args.gate_profile is None:
+            bench_env = wait_for_host(args.pulp, environment, output, args.wait_for_host)
+        else:
+            probe = subprocess.run([args.pulp, "bench", "env", "--json"], env=environment,
+                                   capture_output=True, text=True, timeout=30, check=False)
+            bench_env = json.loads(probe.stdout)
+            if not bench_env.get("worker_available"):
+                parser.error("this Pulp CLI has no native benchmark worker")
 
-        output = args.out.resolve()
-        output.mkdir(parents=True, exist_ok=False)
         stimulus = output / "stimulus.json"
         stimulus.write_text(json.dumps({
             "input_channels": 2,
@@ -117,10 +166,12 @@ def main():
                 metadata[name + "_sha256"] = sha256(path)
         if args.bit_identical:
             command.append("--bit-identical")
+        if package_sha256 is not None:
+            metadata["candidate_package_sha256"] = package_sha256
         metadata["command"] = command
         (output / "inputs.json").write_text(json.dumps(metadata, indent=2) + "\n")
         return subprocess.run(command, env=environment, check=False).returncode
-    except (OSError, ValueError, KeyError) as error:
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         parser.error(str(error))
 
 

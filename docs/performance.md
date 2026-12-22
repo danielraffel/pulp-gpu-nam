@@ -2,18 +2,19 @@
 
 ## GPU NAM 1.3.7 vs NeuralAmpModeler 0.8.2 on macOS
 
-The release VST3s were checked against the executable payloads in their
-published installers. The 48 kHz comparison of the standard WaveNet capture
-at 64, 128, and 512 frames stopped at host admission. Host load exceeded the
-gate, and the worker could not read idle time, power, or thermal state.
-No comparative timing result is available for these builds.
+The first attempt stopped before either plug-in ran. The benchmark worker lacked
+macOS power, idle and thermal probes, and the Mac was above the load limit.
+The retry uses a worker with native probes and the signed VST3 extracted from
+the published installer.
 
-| VST3 release | Executable SHA-256 |
+| VST3 release | Shipped executable SHA-256 |
 | --- | --- |
-| GPU NAM 1.3.7 | `1cb64af59fe56e5681422af9a783ced1faf15faf1229616436ada80c911cf000` |
+| GPU NAM 1.3.7 | `bbea50c3735c326012b424333d48e5081644fc089a9dd35c64e82fa1e8c8d633` |
 | NeuralAmpModeler 0.8.2 | `a7a4afa1398ebb2e00bf11a05f16ec79db8992579fa20b8086f2ed57d07fcbf6` |
 
-The 1.3.7 worker rerun was not available in this checkout because the installed Pulp CLI does not contain the native benchmark worker. No comparative timing result is published for 1.3.7. Use the [VST3 comparison launcher](../tools/vst3-comparison/README.md) with a worker-enabled Pulp build to rerun this pair on a qualifying host.
+Timing and audio-equivalence results are pending. The
+[VST3 comparison launcher](../tools/vst3-comparison/README.md) records the
+admission checks and preserves the report for each release pair.
 
 ## Summary
 
