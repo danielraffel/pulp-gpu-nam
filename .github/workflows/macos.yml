@@ -70,5 +70,8 @@ jobs:
         run: cmake --build build -j3
 
       # auval and pluginval validate an installed plug-in and are run locally.
+      - name: Test release benchmark launcher
+        run: python3 -m unittest discover -s tools/vst3-comparison -v
+
       - name: Test
         run: ctest --test-dir build -E "auval|pluginval" --output-on-failure -j3

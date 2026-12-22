@@ -49,3 +49,13 @@ Run the worker on a quiet host and keep its controls enabled. Publish or link
 the versioned report with the release notes. If the run fails a gate or the
 renders are not equivalent, record the failed check and withhold a speed
 ranking. Leave earlier results labeled with the versions they measured.
+
+Start the release comparison before publishing. Pass `--wait-for-host 3600`
+to queue it for up to an hour on a reserved Mac using the default gate.
+The launcher writes `admission.jsonl` even if admission fails. Missing
+platform probes require a different worker build. Persistent load requires
+a quieter host. Keep the signed installer and report together so the
+recorded candidate executable hash can be checked against the shipped bundle.
+For a release run, replace `--candidate` with `--candidate-pkg` and pass the
+final signed installer. This extracts the shipped VST3 and records the
+installer digest alongside the executable hash.
