@@ -2,7 +2,7 @@
 
 GPU NAM is a [Neural Amp Modeler](https://github.com/sdatkinson/neural-amp-modeler)
 (`.nam`) player for macOS on Apple Silicon. Load an amp capture and play your
-guitar through it as an AU, VST3 or CLAP plugin, or as a standalone app. It runs
+guitar through it as an AU, VST3, CLAP or AAX plugin, or as a standalone app. It runs
 the capture on the CPU by default and can run WaveNet captures on the GPU. It is
 built on [Pulp](https://github.com/Generous-Corp/pulp), and every release is
 signed and notarized.
