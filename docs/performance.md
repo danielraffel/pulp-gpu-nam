@@ -1,6 +1,6 @@
 # CPU engine performance and output parity
 
-## GPU NAM 1.3.7 vs NeuralAmpModeler 0.8.2 on macOS
+## GPU NAM 1.3.7 VST3 comparisons on macOS
 
 The first attempt stopped before either plug-in ran. The benchmark worker lacked
 macOS power, idle and thermal probes, and the Mac was above the load limit.
@@ -10,11 +10,25 @@ the published installer.
 | VST3 release | Shipped executable SHA-256 |
 | --- | --- |
 | GPU NAM 1.3.7 | `bbea50c3735c326012b424333d48e5081644fc089a9dd35c64e82fa1e8c8d633` |
+| GPU NAM 1.3.6 | `7c82186c9a4a621aea773b0ec658bb34cd43ae96934b013e3085f56dfb276a82` |
 | NeuralAmpModeler 0.8.2 | `a7a4afa1398ebb2e00bf11a05f16ec79db8992579fa20b8086f2ed57d07fcbf6` |
 
-Timing and audio-equivalence results are pending. The
-[VST3 comparison launcher](../tools/vst3-comparison/README.md) records the
-admission checks and preserves the report for each release pair.
+At 48 kHz with the example capture, GPU NAM 1.3.7 and 1.3.6 produced
+bit-identical audio at 64, 128 and 512 frames and both reported 1,024
+samples of plugin latency (21.33 ms). NeuralAmpModeler 0.8.2 reported zero
+plugin latency. Its delay-aligned audio differed from 1.3.7 by −49.6 dBFS
+RMS, above the benchmark's −90 dBFS equivalence threshold.
+
+The two-hour 1.3.7 vs. 1.3.6 retry ended before measuring callbacks. All
+121 host-load checks exceeded the limit. Controlled timing results are
+pending for both comparisons.
+
+The comparison identifies 1.3.7 by the executable extracted from the
+signed installer. Its embedded build metadata marks the source as dirty
+and lists a revision different from the release tag.
+
+[VST3 comparison launcher](../tools/vst3-comparison/README.md) ·
+[GPU NAM 1.3.7 release](https://github.com/danielraffel/pulp-gpu-nam/releases/tag/v1.3.7)
 
 ## Summary
 
