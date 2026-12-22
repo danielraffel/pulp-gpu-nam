@@ -78,6 +78,19 @@ and the sample content as well as the four bundles. Run the packaging script
 from that staging tree. The installer should pass the raw payload check with
 zero AppleDouble entries across all five components.
 
+## Benchmark the signed macOS release
+
+Before publishing, extract and compare the final signed installer using
+`--candidate-pkg` on a quiet Mac. Use the latest upstream release VST3 and
+record both release versions, the executable hashes, and the native benchmark
+worker hash. The [comparison launcher](../tools/vst3-comparison/README.md)
+can wait for default host admission with `--wait-for-host 3600`.
+
+Archive the comparison report beside the release. Put the result in plain
+language on the release page, with callback median and tail, audio equivalence,
+reported latency, and CPU or memory figures where the suite measured them.
+If a gate fails, keep the receipt for diagnosis and rerun on a qualifying host.
+
 ## GitHub release notes
 
 Put a single **What's new** list directly on the GitHub release page. Start
