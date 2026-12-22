@@ -13,7 +13,7 @@ No comparative timing result is available for these builds.
 | GPU NAM 1.3.7 | `1cb64af59fe56e5681422af9a783ced1faf15faf1229616436ada80c911cf000` |
 | NeuralAmpModeler 0.8.2 | `a7a4afa1398ebb2e00bf11a05f16ec79db8992579fa20b8086f2ed57d07fcbf6` |
 
-The 1.3.7 worker rerun was not available in this checkout because the installed Pulp CLI does not contain the native benchmark worker. No comparative timing result is published for 1.3.7. Use the [VST3 comparison launcher](../tools/vst3-comparison/README.md) with a worker-enabled Pulp build to rerun this pair on a qualifying host.
+The 1.3.7 worker rerun completed, but host admission and the planted CPU control failed, so the coordinator withheld all verdict tables and timing claims. The exact report is [recorded here](performance-reports/1.3.7-vs-nam-0.8.2.md). Use the [VST3 comparison launcher](../tools/vst3-comparison/README.md) on a qualifying host to rerun this pair.
 
 ## Summary
 
