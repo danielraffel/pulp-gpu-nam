@@ -59,3 +59,19 @@ recorded candidate executable hash can be checked against the shipped bundle.
 For a release run, replace `--candidate` with `--candidate-pkg` and pass the
 final signed installer. This extracts the shipped VST3 and records the
 installer digest alongside the executable hash.
+
+For new releases, upload the installer, benchmark input receipt, and machine
+report to the GitHub draft. Use filenames that identify both versions and
+keep the human-readable summary in the draft notes. Then publish with:
+
+```sh
+python3 tools/vst3-comparison/publish.py v1.3.7 \
+  --installer GpuNam-1.3.7.signed.pkg \
+  --comparison inputs-1.3.7-vs-0.8.2.json report-1.3.7-vs-0.8.2.json
+```
+
+Repeat `--comparison` for the previous GPU NAM release. The command checks
+the receipt against the installer and report, then checks the SHA-256 of
+each uploaded asset before publishing the draft. A complete report with
+different audio output can document those differences. Its results cannot
+establish an equivalent-work speed ranking.

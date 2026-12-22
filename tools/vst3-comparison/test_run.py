@@ -88,6 +88,10 @@ class BenchmarkLauncherTests(unittest.TestCase):
                     for index in range(count):
                         self.make_bundle(Path(command[3]) / f"part-{index}/Payload/"
                                          "Library/Audio/Plug-Ins/VST3/GpuNam.vst3")
+                elif command[1:3] == ["bench", "ab"]:
+                    report_dir = Path(command[command.index("--out") + 1])
+                    report_dir.mkdir()
+                    (report_dir / "report.json").write_bytes(b"benchmark report")
                 return subprocess.CompletedProcess(command, 0)
 
             with self.subTest(count=count), patch.object(sys, "argv", argv), patch.object(
@@ -100,6 +104,8 @@ class BenchmarkLauncherTests(unittest.TestCase):
                                      hashlib.sha256(package.read_bytes()).hexdigest())
                     self.assertEqual(receipt["candidate"]["executable_sha256"],
                                      hashlib.sha256(b"plugin executable").hexdigest())
+                    self.assertEqual(receipt["report_sha256"],
+                                     hashlib.sha256(b"benchmark report").hexdigest())
                     self.assertIn(receipt["candidate"]["bundle"], receipt["command"])
                     self.assertEqual(process.call_count, 3)
                 else:

@@ -169,8 +169,16 @@ def main():
         if package_sha256 is not None:
             metadata["candidate_package_sha256"] = package_sha256
         metadata["command"] = command
-        (output / "inputs.json").write_text(json.dumps(metadata, indent=2) + "\n")
-        return subprocess.run(command, env=environment, check=False).returncode
+        inputs = output / "inputs.json"
+        inputs.write_text(json.dumps(metadata, indent=2) + "\n")
+        result = subprocess.run(command, env=environment, check=False)
+        report = output / "run" / "report.json"
+        if report.is_file():
+            metadata["report_sha256"] = sha256(report)
+            receipt = output / "inputs.json.pending"
+            receipt.write_text(json.dumps(metadata, indent=2) + "\n")
+            receipt.replace(inputs)
+        return result.returncode
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         parser.error(str(error))
 
